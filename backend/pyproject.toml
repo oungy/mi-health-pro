@@ -16,6 +16,7 @@ dependencies = [
   "pydantic>=2.7",
   "cryptography>=42",
   "mcp>=1.9,<2",
+  "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

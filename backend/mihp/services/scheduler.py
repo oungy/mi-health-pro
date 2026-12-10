@@ -71,17 +71,15 @@ class Worker:
         last = parse_dt(state["last_success_at"])
         if last is None:
             return True
-        return utcnow() - last >= timedelta(minutes=interval_for(self.settings, data_type))
+        return utcnow() - last >= timedelta(minutes=interval)
 
     def schedule_due(self, user_id: str) -> int:
         if not auto_sync_enabled(self.db):
             return 0
-        interval = configured_interval(self.settings, self.db)
+        configured_minutes = configured_interval(self.settings, self.db)
         created = 0
         for data_type in DATA_TYPES:
-            # The configured cadence drives the near-real-time types; slow types
-            # keep their own period. A type with no state at all is always due,
-            # which is how the first backfill starts.
+            interval = interval_for(data_type, configured_minutes)
             due = self._due(user_id, data_type, interval)
             if due:
                 self.db.create_job(user_id, data_type, mode="incremental")

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
 from mihp.api.app import create_app
 from mihp.config import Settings
 from mihp.db import Database
+from mihp.services.scheduler import Worker
+from mihp.services.sync import DATA_TYPES
 
 
 @pytest.fixture
@@ -148,6 +153,43 @@ def test_settings_roundtrip(client):
     settings = client.get("/api/settings").json()["data"]
     assert settings["sync_interval_minutes"] == 15
     assert settings["auto_sync_enabled"] is False
+
+
+@pytest.mark.parametrize(
+    ("saved_minutes", "elapsed_minutes", "expected"),
+    [
+        (None, 5, {"daily_activity", "heart_rate"}),
+        (None, 10, {"daily_activity", "heart_rate", "spo2", "stress"}),
+        (60, 6, set()),
+        (60, 30, {"sleep", "workouts"}),
+        (60, 60, set(DATA_TYPES) - {"body_measurements"}),
+    ],
+)
+def test_worker_uses_saved_sync_interval(
+    settings, monkeypatch, saved_minutes, elapsed_minutes, expected
+):
+    settings = replace(settings, sync_interval_minutes=5, min_interval_minutes=5, require_auth=False)
+    app = create_app(settings)
+    state = app.state
+    worker = Worker(settings, state.db, state.auth, state.client, state.engine)
+    last_sync = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr("mihp.db._now", lambda: last_sync.isoformat())
+    current_time = last_sync + timedelta(minutes=elapsed_minutes)
+    monkeypatch.setattr("mihp.services.scheduler.utcnow", lambda: current_time)
+
+    with TestClient(app) as client:
+        for data_type in DATA_TYPES:
+            state.db.mark_sync_success("u1", data_type, None)
+        if saved_minutes is not None:
+            response = client.put("/api/settings", json={"sync_interval_minutes": saved_minutes})
+            assert response.status_code == 200
+            status = client.get("/api/status")
+            assert status.status_code == 200
+            assert status.json()["data"]["interval_minutes"] == saved_minutes
+
+        worker.schedule_due("u1")
+
+    assert {job["data_type"] for job in state.db.list_jobs()} == expected
 
 
 def test_require_auth_blocks_anonymous(settings: Settings):

@@ -125,7 +125,7 @@ export default function SettingsPage() {
         <Card className="rise rise-2">
           <h3 className="text-[15px] font-semibold">同步</h3>
           <p className="faint mt-1 text-[12px]">
-            每种数据类型独立记录游标。近实时类型（活动、心率、血氧、压力）使用下面的频率，睡眠与运动使用更长周期以减少请求。
+            以下间隔适用于活动、心率、血氧和压力。血氧和压力至少间隔 10 分钟，睡眠、运动等其他数据按各自的周期同步。
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <label className="muted text-[13px]" htmlFor="interval">

@@ -33,8 +33,7 @@ DATA_TYPES: tuple[str, ...] = (
     "abnormal_heart_beat",
 )
 
-# Minutes between scheduled runs. The near-real-time types run at the configured
-# cadence; slower types would only burn rate budget.
+# Minimum intervals for near-real-time types and fixed intervals for other types.
 INTERVAL_MINUTES: dict[str, int] = {
     "daily_activity": 5,
     "heart_rate": 5,
@@ -67,12 +66,10 @@ FETCH_KEY: dict[str, str] = {
 }
 
 
-def interval_for(settings: Settings, data_type: str) -> int:
+def interval_for(data_type: str, configured_minutes: int) -> int:
     base = INTERVAL_MINUTES.get(data_type, 30)
-    # The configured cadence applies to the near-real-time types; slow types keep
-    # their own longer period so a 5-minute setting does not become 40x traffic.
     if base <= 10:
-        return max(settings.min_interval_minutes, min(base, settings.effective_interval_minutes))
+        return max(base, configured_minutes)
     return base
 
 

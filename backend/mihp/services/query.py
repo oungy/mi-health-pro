@@ -25,6 +25,7 @@ from ..timeutil import (
     utcnow,
 )
 from ..xiaomi.auth import AuthManager
+from .scheduler import configured_interval
 
 # Metric -> how it is aggregated from the normalized tables.
 METRICS: dict[str, tuple[str, str]] = {
@@ -157,7 +158,7 @@ class QueryService:
             ],
             "last_synced_at": last_sync,
             "stale": stale,
-            "interval_minutes": self.settings.effective_interval_minutes,
+            "interval_minutes": configured_interval(self.settings, self.db),
             "queue": {
                 "running": len(running),
                 "pending": len(pending),
