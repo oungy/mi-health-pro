@@ -65,7 +65,20 @@
 
 ## 快速开始
 
+从 [GitHub Releases](https://github.com/oungy/mi-health-pro/releases) 下载并解压源码，或克隆本仓库。以下命令从源码根目录运行。
+
 ### Docker Compose（推荐）
+
+安装并启动 Docker，确认 `docker compose version` 可用。
+
+**Windows PowerShell**
+
+```powershell
+Copy-Item -LiteralPath .env.example -Destination .env
+docker compose up -d --build
+```
+
+**macOS / Linux**
 
 ```bash
 cp .env.example .env
@@ -83,24 +96,57 @@ docker compose up -d --build
 
 ### 本地开发
 
-```bash
-# 后端
-python -m venv .venv
-.venv/Scripts/python -m pip install -e backend[dev]      # Windows
-# source .venv/bin/activate && pip install -e 'backend[dev]'   # macOS/Linux
-.venv/Scripts/python -m uvicorn mihp.main:app --app-dir backend --reload
+需要 Python 3.11 或以上，以及 Node.js 22。API、同步 worker 和前端各使用一个终端，每个终端从源码根目录开始。
 
-# 前端（另开一个终端）
+**Windows PowerShell**
+
+```powershell
+# 终端 1：后端 API
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e "backend[dev]"
+.\.venv\Scripts\python.exe -m uvicorn mihp.main:app --reload
+
+# 终端 2：后台同步
+.\.venv\Scripts\python.exe -m mihp.worker
+
+# 终端 3：前端
 cd frontend
-npm install
-npm run dev        # http://localhost:5173，自动代理 /api 与 /mcp 到 8000
+npm.cmd ci
+npm.cmd run dev
 ```
 
-生产构建：
+**macOS / Linux**
 
 ```bash
-cd frontend && npm run build
-MIHP_FRONTEND_DIST=../frontend/dist python -m uvicorn mihp.main:app --app-dir backend
+# 终端 1：后端 API
+python3 -m venv .venv
+.venv/bin/python -m pip install -e 'backend[dev]'
+.venv/bin/python -m uvicorn mihp.main:app --reload
+
+# 终端 2：后台同步
+.venv/bin/python -m mihp.worker
+
+# 终端 3：前端
+cd frontend
+npm ci
+npm run dev
+```
+
+打开 <http://localhost:5173>。开发服务器会把 `/api` 和 `/mcp` 请求转发到本地的 `8000` 端口。
+
+如需让后端直接提供构建好的前端，在 `frontend` 目录执行 `npm run build`（Windows 用 `npm.cmd run build`），然后停止开发 API、回到源码根目录，按系统运行以下命令。打开 <http://localhost:8000>。
+
+**Windows PowerShell**
+
+```powershell
+$env:MIHP_FRONTEND_DIST = "frontend/dist"
+.\.venv\Scripts\python.exe -m uvicorn mihp.main:app
+```
+
+**macOS / Linux**
+
+```bash
+MIHP_FRONTEND_DIST=frontend/dist .venv/bin/python -m uvicorn mihp.main:app
 ```
 
 ---
