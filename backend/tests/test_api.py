@@ -95,6 +95,61 @@ def test_trends_validation(client):
     assert client.get("/api/trends?metric=steps&granularity=hour").status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("metric", "granularity", "expected"),
+    [
+        ("distance_km", "day", [6.12, 1.5]),
+        ("distance_km", "week", [7.62]),
+        ("steps", "week", [9231]),
+        ("steps", "month", [9231]),
+    ],
+)
+def test_activity_trends_scale_and_sum(client, settings, db, auth, metric, granularity, expected):
+    _seed(settings.db_path)
+    auth.save_credentials("u1", "fixture")
+    db.upsert("daily_activity", [{
+        "user_id": "u1", "id": "mi:act:2026-01-03", "date": "2026-01-03",
+        "steps": 1000, "distance_m": 1500.0, "active_kcal": 10.0,
+        "timezone": settings.timezone,
+    }])
+
+    response = client.get("/api/trends", params={
+        "metric": metric, "granularity": granularity, "start": "2026-01-02", "end": "2026-01-03",
+    })
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [point["value"] for point in data["points"]] == pytest.approx(expected)
+    assert data["summary"]["total"] == pytest.approx(sum(expected))
+
+
+@pytest.mark.parametrize(
+    ("sampling", "limit", "expected_bpm", "truncated"),
+    [("latest", 2, [60, 80], True), ("range", 2, [150, 80], True),
+     ("range", 1, [80], True), ("range", 5, [150, 60, 80], False)],
+)
+def test_heart_rate_limit_only_applies_to_chart_samples(
+    client, db, auth, sampling, limit, expected_bpm, truncated,
+):
+    auth.save_credentials("u1", "fixture")
+    db.upsert("heart_rate", [
+        {"user_id": "u1", "id": str(day), "ts": f"2026-01-0{day}T08:00:00+00:00",
+         "local_date": f"2026-01-0{day}", "bpm": bpm, "sample_type": kind}
+        for day, bpm, kind in [(1, 150, "active"), (2, 60, "resting"), (3, 80, "active")]
+    ])
+
+    response = client.get("/api/heart-rate", params={
+        "start": "2026-01-01", "end": "2026-01-03", "limit": limit, "sampling": sampling,
+    })
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [row["bpm"] for row in data["samples"]] == expected_bpm
+    assert data["summary"] == {
+        "count": 3, "min": 60, "max": 150, "avg": 96.7, "resting": 60,
+        "by_type": {"active": {"count": 2, "avg": 115.0}, "resting": {"count": 1, "avg": 60.0}},
+        "truncated": truncated,
+    }
+
+
 def test_bad_date_rejected(client):
     response = client.get("/api/daily?start=2026-13-01")
     assert response.status_code == 422
@@ -130,6 +185,40 @@ def test_unknown_sync_type_rejected(client, settings, db):
     )
     response = client.post("/api/sync", json={"data_types": ["blood"]})
     assert response.status_code == 422
+
+
+def test_sync_status_and_history_are_scoped_to_active_account(client, db, auth):
+    auth.save_credentials("active", "fixture")
+    old_job = db.create_job("previous", "sleep")
+    db.finish_job(old_job, "error", "previous sync failed")
+    for day in range(1, 24):
+        db.create_job("active", "daily_activity", start_date=f"2026-01-{day:02d}")
+
+    status = client.get("/api/status").json()["data"]
+    assert status["queue"] == {"pending": 23, "running": 0, "failed": 0}
+    assert all(job["user_id"] == "active" for job in status["jobs"])
+    assert len(client.get("/api/sync/jobs").json()["data"]["jobs"]) == 23
+    assert client.get(f"/api/sync/jobs/{old_job}").status_code == 404
+    assert client.post(f"/api/sync/jobs/{old_job}/retry").status_code == 404
+    assert client.post("/api/sync/retry-failed").json()["data"]["retried"] == []
+
+
+def test_manual_retry_preserves_progress_and_does_not_requeue_running_job(client, db, auth):
+    auth.save_credentials("u1", "fixture")
+    job_id = db.create_job("u1", "sleep", mode="backfill")
+    db.ensure_chunks(job_id, [("2026-01-01", "2026-01-07"), ("2026-01-08", "2026-01-14")])
+    db.mark_chunk(job_id, 0, "done", 7)
+    db.mark_chunk(job_id, 1, "failed", error="fixture failure")
+    db.finish_job(job_id, "error", "fixture failure")
+
+    response = client.post(f"/api/sync/jobs/{job_id}/retry")
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "pending"
+
+    assert db.claim_job(user_id="u1")["id"] == job_id
+    assert client.post(f"/api/sync/jobs/{job_id}/retry").status_code == 409
+    assert db.job_detail(job_id)["status"] == "running"
+    assert [chunk["seq"] for chunk in db.pending_chunks(job_id)] == [1]
 
 
 def test_api_key_lifecycle(client):

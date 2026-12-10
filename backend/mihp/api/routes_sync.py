@@ -26,20 +26,24 @@ class SyncRequest(BaseModel):
     end_date: str | None = None
 
 
+def active_user_id(auth: AuthManager = Depends(get_auth)) -> str | None:
+    creds = auth.stored_credentials()
+    return creds["user_id"] if creds else None
+
+
 @router.post("")
 def trigger(
     body: SyncRequest,
     engine: SyncEngine = Depends(get_engine),
     principal: Principal = Depends(current_principal),
-    auth: AuthManager = Depends(get_auth),
+    user_id: str | None = Depends(active_user_id),
 ) -> dict:
     principal.require("sync")
-    creds = auth.stored_credentials()
-    if creds is None:
+    if user_id is None:
         raise HTTPException(status_code=409, detail="尚未登录小米账号")
     try:
         job_ids = engine.enqueue(
-            creds["user_id"],
+            user_id,
             body.data_types,
             mode=body.mode,
             start_date=body.start_date,
@@ -64,8 +68,10 @@ def jobs(
     limit: int = 50,
     db: Database = Depends(get_db),
     _: Any = Depends(current_principal),
+    user_id: str | None = Depends(active_user_id),
 ) -> dict:
-    return {"status": "ok", "data": {"jobs": db.list_jobs(limit=max(1, min(limit, 200)))}}
+    rows = db.list_jobs(limit=max(1, min(limit, 200)), user_id=user_id) if user_id is not None else []
+    return {"status": "ok", "data": {"jobs": rows}}
 
 
 @router.get("/jobs/{job_id}")
@@ -73,8 +79,9 @@ def job(
     job_id: str,
     db: Database = Depends(get_db),
     _: Any = Depends(current_principal),
+    user_id: str | None = Depends(active_user_id),
 ) -> dict:
-    detail = db.job_detail(job_id)
+    detail = db.job_detail(job_id, user_id=user_id) if user_id is not None else None
     if detail is None:
         raise HTTPException(status_code=404, detail="job not found")
     return {"status": "ok", "data": detail}
@@ -85,17 +92,14 @@ def retry(
     job_id: str,
     db: Database = Depends(get_db),
     principal: Principal = Depends(current_principal),
+    user_id: str | None = Depends(active_user_id),
 ) -> dict:
     principal.require("sync")
-    detail = db.job_detail(job_id)
+    detail = db.job_detail(job_id, user_id=user_id) if user_id is not None else None
     if detail is None:
         raise HTTPException(status_code=404, detail="job not found")
-    if detail["status"] == "running":
-        raise HTTPException(status_code=409, detail="任务正在运行")
-    for chunk in detail.get("chunks", []):
-        if chunk["status"] in ("failed", "running"):
-            db.reset_chunk(job_id, int(chunk["seq"]))
-    db.requeue_job(job_id, None, bump_priority=10)
+    if not db.requeue_job(job_id, bump_priority=10):
+        raise HTTPException(status_code=409, detail="任务不处于失败或阻塞状态")
     return {"status": "ok", "data": {"job_id": job_id, "status": "pending"}}
 
 
@@ -103,14 +107,12 @@ def retry(
 def retry_failed(
     db: Database = Depends(get_db),
     principal: Principal = Depends(current_principal),
+    user_id: str | None = Depends(active_user_id),
 ) -> dict:
     principal.require("sync")
     retried: list[str] = []
-    for job in db.list_jobs(limit=200):
-        if job["status"] in ("error", "blocked"):
-            for chunk in db.job_detail(job["id"]).get("chunks", []):
-                if chunk["status"] == "failed":
-                    db.reset_chunk(job["id"], int(chunk["seq"]))
-            db.requeue_job(job["id"], None, bump_priority=20)
+    rows = db.list_jobs(limit=200, user_id=user_id) if user_id is not None else []
+    for job in rows:
+        if job["status"] in ("error", "blocked") and db.requeue_job(job["id"], bump_priority=20):
             retried.append(job["id"])
     return {"status": "ok", "data": {"retried": retried}}

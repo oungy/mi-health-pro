@@ -25,7 +25,7 @@ from typing import Any
 
 from .timeutil import iso_utc, utcnow
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _COMMON = (
     ("user_id", "TEXT NOT NULL"),
@@ -220,6 +220,7 @@ _SCHEMA = [
         user_id TEXT NOT NULL,
         region TEXT NOT NULL,
         secret TEXT NOT NULL,
+        binding_id TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )""",
@@ -374,6 +375,10 @@ class Database:
         with self.transaction() as conn:
             for statement in _SCHEMA:
                 conn.execute(statement)
+            credential_columns = {column["name"] for column in conn.execute("PRAGMA table_info(credentials)")}
+            if "binding_id" not in credential_columns:
+                conn.execute("ALTER TABLE credentials ADD COLUMN binding_id TEXT NOT NULL DEFAULT ''")
+                conn.execute("UPDATE credentials SET binding_id = lower(hex(randomblob(16)))")
             for spec in TABLES.values():
                 conn.execute(spec.ddl())
                 for index in spec.index_ddls():
@@ -575,11 +580,48 @@ class Database:
             )
         return job_id
 
-    def claim_job(self) -> dict[str, Any] | None:
+    def schedule_incremental(self, user_id: str, data_type: str, *, allow_new: bool = True) -> bool:
+        """Queue one scheduled job, reusing its chunks after a failed attempt."""
         with self.transaction() as conn:
+            active = conn.execute(
+                "SELECT 1 FROM sync_jobs WHERE user_id = ? AND data_type = ? "
+                "AND status IN ('pending', 'running') LIMIT 1",
+                (user_id, data_type),
+            ).fetchone()
+            if active is not None:
+                return False
+            previous = conn.execute(
+                "SELECT id, status FROM sync_jobs WHERE user_id = ? AND data_type = ? "
+                "AND mode = 'incremental' "
+                "AND start_date IS NULL AND end_date IS NULL "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (user_id, data_type),
+            ).fetchone()
+            if previous is not None and previous["status"] in ("error", "blocked"):
+                conn.execute(
+                    "UPDATE sync_jobs SET status = 'pending', started_at = NULL, "
+                    "finished_at = NULL, error = NULL WHERE id = ?",
+                    (previous["id"],),
+                )
+            elif allow_new:
+                conn.execute(
+                    "INSERT INTO sync_jobs(id, user_id, data_type, mode, created_at) "
+                    "VALUES (?, ?, ?, 'incremental', ?)",
+                    (uuid.uuid4().hex, user_id, data_type, _now()),
+                )
+            else:
+                return False
+        return True
+
+    def claim_job(self, *, user_id: str | None = None) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            sql = "SELECT * FROM sync_jobs WHERE status = 'pending'"
+            params = ()
+            if user_id is not None:
+                sql += " AND user_id = ?"
+                params = (user_id,)
             row = conn.execute(
-                "SELECT * FROM sync_jobs WHERE status = 'pending' "
-                "ORDER BY priority ASC, created_at ASC LIMIT 1"
+                sql + " ORDER BY priority ASC, created_at ASC LIMIT 1", params
             ).fetchone()
             if row is None:
                 return None
@@ -600,13 +642,16 @@ class Database:
                 (status, (error or "")[:500] or None, _now(), job_id),
             )
 
-    def requeue_job(self, job_id: str, error: str | None = None, *, bump_priority: int = 200) -> None:
+    def requeue_job(
+        self, job_id: str, error: str | None = None, *, bump_priority: int = 200,
+    ) -> bool:
         with self.transaction() as conn:
-            conn.execute(
-                "UPDATE sync_jobs SET status = 'pending', error = ?, started_at = NULL, "
-                "priority = ? WHERE id = ?",
+            changed = conn.execute(
+                "UPDATE sync_jobs SET status = 'pending', error = ?, started_at = NULL, finished_at = NULL, "
+                "priority = ? WHERE id = ? AND status IN ('error', 'blocked')",
                 ((error or "")[:500] or None, bump_priority, job_id),
-            )
+            ).rowcount
+        return changed == 1
 
     def recover_interrupted_jobs(self) -> int:
         """Worker restart: running jobs and chunks go back to pending."""
@@ -626,19 +671,31 @@ class Database:
                 )
         return len(jobs)
 
-    def list_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
-        return self.query(
-            "SELECT * FROM sync_jobs ORDER BY created_at DESC LIMIT ?", (limit,)
-        )
+    def list_jobs(self, limit: int = 50, *, user_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM sync_jobs"
+        if user_id is not None:
+            return self.query(sql + " WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?", (user_id, limit))
+        return self.query(sql + " ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,))
 
-    def job_detail(self, job_id: str) -> dict[str, Any] | None:
-        job = self.query_one("SELECT * FROM sync_jobs WHERE id = ?", (job_id,))
+    def job_detail(self, job_id: str, *, user_id: str | None = None) -> dict[str, Any] | None:
+        job = self.query_one(
+            "SELECT * FROM sync_jobs WHERE id = ? AND (? IS NULL OR user_id = ?)",
+            (job_id, user_id, user_id),
+        )
         if job is None:
             return None
         job["chunks"] = self.query(
             "SELECT * FROM sync_chunks WHERE job_id = ? ORDER BY seq", (job_id,)
         )
         return job
+
+    def job_counts(self, user_id: str) -> dict[str, int]:
+        rows = self.query(
+            "SELECT status, COUNT(*) AS count FROM sync_jobs WHERE user_id = ? "
+            "AND status IN ('pending', 'running', 'error', 'blocked') GROUP BY status",
+            (user_id,),
+        )
+        return {row["status"]: row["count"] for row in rows}
 
     # --- chunks ----------------------------------------------------------
 
@@ -724,20 +781,30 @@ class Database:
 
     # --- credentials -----------------------------------------------------
 
-    def save_credentials(self, user_id: str, region: str, secret: str) -> None:
+    def save_credentials(self, user_id: str, region: str, secret: str) -> str:
         now = _now()
+        binding_id = uuid.uuid4().hex
         with self.transaction() as conn:
             conn.execute(
-                "INSERT INTO credentials (id, user_id, region, secret, created_at, updated_at) "
-                "VALUES (1, ?, ?, ?, ?, ?) "
+                "INSERT INTO credentials (id, user_id, region, secret, binding_id, created_at, updated_at) "
+                "VALUES (1, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, "
-                "region = excluded.region, secret = excluded.secret, "
+                "region = excluded.region, secret = excluded.secret, binding_id = excluded.binding_id, "
                 "updated_at = excluded.updated_at",
-                (user_id, region, secret, now, now),
+                (user_id, region, secret, binding_id, now, now),
             )
+        return binding_id
 
     def load_credentials(self) -> dict[str, Any] | None:
         return self.query_one("SELECT * FROM credentials WHERE id = 1")
+
+    def replace_credential_secret(self, previous_secret: str, secret: str) -> bool:
+        with self.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE credentials SET secret = ?, updated_at = ? WHERE id = 1 AND secret = ?",
+                (secret, _now(), previous_secret),
+            ).rowcount
+        return changed == 1
 
     def clear_credentials(self) -> None:
         with self.transaction() as conn:

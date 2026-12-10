@@ -120,15 +120,19 @@ class QueryService:
         return {"status": "ok", "data": status, "meta": {"source": "local_config"}}
 
     def status(self) -> dict:
-        user_id = self._user_id()
+        creds = self.auth.stored_credentials()
+        user_id = creds["user_id"] if creds else None
         if user_id is None:
             sync_state: list[dict] = []
             coverage: list[dict] = []
+            jobs: list[dict] = []
+            counts: dict[str, int] = {}
         else:
             sync_state = self.db.list_sync_states(user_id)
             coverage = self.db.coverage(user_id)
-        jobs = self.db.list_jobs(limit=20)
-        account = self.auth.status()
+            jobs = self.db.list_jobs(limit=20, user_id=user_id)
+            counts = self.db.job_counts(user_id)
+        account = self.auth.status_for(creds)
 
         cover_by_type = {row["data_type"]: row for row in coverage}
         last_stamps = [row["last_success_at"] for row in sync_state if row.get("last_success_at")]
@@ -137,10 +141,6 @@ class QueryService:
         if last_sync:
             parsed = parse_dt(last_sync)
             stale = parsed is None or (utcnow() - parsed) > timedelta(minutes=self.settings.stale_minutes)
-
-        running = [job for job in jobs if job["status"] == "running"]
-        pending = [job for job in jobs if job["status"] == "pending"]
-        failed = [job for job in jobs if job["status"] == "error"]
 
         data = {
             "account": account,
@@ -160,9 +160,9 @@ class QueryService:
             "stale": stale,
             "interval_minutes": configured_interval(self.settings, self.db),
             "queue": {
-                "running": len(running),
-                "pending": len(pending),
-                "failed": len(failed),
+                "running": counts.get("running", 0),
+                "pending": counts.get("pending", 0),
+                "failed": counts.get("error", 0) + counts.get("blocked", 0),
             },
             "jobs": jobs,
         }
@@ -342,6 +342,7 @@ class QueryService:
         end: str | None = None,
         sample_type: str | None = None,
         limit: int | None = None,
+        sampling: str = "latest",
     ) -> dict:
         user_id = self._user_id()
         start, end = self._range(start, end, 1)
@@ -355,12 +356,8 @@ class QueryService:
         if sample_type:
             sql += " AND sample_type = ?"
             params.append(sample_type)
-        sql += " ORDER BY ts"
+        sql += " ORDER BY ts, id"
         rows = self.db.query(sql, params)
-        truncated = False
-        if limit and len(rows) > limit:
-            rows = rows[-limit:]
-            truncated = True
 
         by_type: dict[str, list[int]] = {}
         for row in rows:
@@ -375,9 +372,15 @@ class QueryService:
                 key: {"count": len(values), "avg": round(sum(values) / len(values), 1)}
                 for key, values in by_type.items()
             },
-            "truncated": truncated,
+            "truncated": bool(limit and 0 < limit < len(rows)),
         }
         as_of = rows[-1]["ts"] if rows else None
+        if limit is not None and 0 < limit < len(rows):
+            if sampling == "range" and limit > 1:
+                # Spread chart points across the selected range, including both endpoints.
+                rows = [rows[index * (len(rows) - 1) // (limit - 1)] for index in range(limit)]
+            else:
+                rows = rows[-limit:]
         return self._ok(
             {"samples": rows, "summary": summary, "start": start, "end": end},
             user_id,
@@ -715,7 +718,8 @@ class QueryService:
                 (user_id, start, end),
             )
             for row in rows:
-                daily[row["day"]] = float(row["v"] or 0)
+                value = float(row["v"] or 0)
+                daily[row["day"]] = value / 1000 if how == "sum_km" else value
         elif table == "sleep":
             rows = self.db.query(
                 "SELECT local_date AS day, SUM(time_asleep_minutes) AS v FROM sleep_sessions "
@@ -776,14 +780,16 @@ class QueryService:
             for row in rows:  # last measurement of the day wins
                 daily[row["day"]] = round(float(row["v"]), 2)
 
-        points = self._bucket(daily, start, end, granularity)
+        cumulative = how in ("sum", "sum_km")
+        precision = 5 if how == "sum_km" else 2
+        points = self._bucket(daily, start, end, granularity, cumulative=cumulative, precision=precision)
         values = [point["value"] for point in points if point["value"] is not None]
         summary = {
             "count": len(values),
-            "avg": round(sum(values) / len(values), 2) if values else None,
+            "avg": round(sum(values) / len(values), precision) if values else None,
             "min": min(values) if values else None,
             "max": max(values) if values else None,
-            "total": round(sum(values), 2) if values else None,
+            "total": round(sum(values), precision) if values else None,
         }
         as_of = max(daily) if daily else None
         return self._ok(
@@ -801,7 +807,10 @@ class QueryService:
         )
 
     @staticmethod
-    def _bucket(daily: dict[str, float], start: str, end: str, granularity: str) -> list[dict]:
+    def _bucket(
+        daily: dict[str, float], start: str, end: str, granularity: str,
+        *, cumulative: bool, precision: int,
+    ) -> list[dict]:
         days = date_range(start, end)
         if granularity == "day":
             return [
@@ -827,7 +836,7 @@ class QueryService:
             {
                 "bucket": key,
                 "label": labels[key],
-                "value": round(sum(values) / len(values), 2) if values else None,
+                "value": round(sum(values) if cumulative else sum(values) / len(values), precision),
             }
             for key, values in sorted(grouped.items())
         ]
@@ -835,4 +844,5 @@ class QueryService:
     # --- sync queue ------------------------------------------------------------
 
     def job(self, job_id: str) -> dict | None:
-        return self.db.job_detail(job_id)
+        user_id = self._user_id()
+        return self.db.job_detail(job_id, user_id=user_id) if user_id is not None else None

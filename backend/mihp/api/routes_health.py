@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -72,10 +72,11 @@ def heart_rate(
     end: str | None = None,
     sample_type: str | None = Query(default=None, pattern="^(resting|active|passive|workout)$"),
     limit: int | None = Query(default=None, ge=1, le=20000),
+    sampling: Literal["latest", "range"] = "latest",
     query: QueryService = Depends(get_query),
     _: Any = Depends(current_principal),
 ) -> dict:
-    return query.heart_rate(_guard(start, "start"), _guard(end, "end"), sample_type, limit)
+    return query.heart_rate(_guard(start, "start"), _guard(end, "end"), sample_type, limit, sampling)
 
 
 @router.get("/sleep")

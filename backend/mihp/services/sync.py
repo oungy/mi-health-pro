@@ -124,7 +124,7 @@ class SyncEngine:
     # --- fetching ---------------------------------------------------------
 
     async def _fetch(
-        self, data_type: str, start: str, end: str
+        self, data_type: str, start: str, end: str, user_id: str
     ) -> list[tuple[str, list[dict]]]:
         """Return (upstream series, items) buckets.
 
@@ -134,20 +134,20 @@ class SyncEngine:
         """
         if data_type == "daily_activity":
             steps, calories = await asyncio.gather(
-                self.client.fetch_key("steps", start, end),
-                self.client.fetch_key("calories", start, end),
+                self.client.fetch_key("steps", start, end, expected_user_id=user_id),
+                self.client.fetch_key("calories", start, end, expected_user_id=user_id),
             )
             return [("steps", steps), ("calories", calories)]
         if data_type == "heart_rate":
             samples, resting = await asyncio.gather(
-                self.client.fetch_key("heart_rate", start, end),
-                self.client.fetch_key("resting_heart_rate", start, end),
+                self.client.fetch_key("heart_rate", start, end, expected_user_id=user_id),
+                self.client.fetch_key("resting_heart_rate", start, end, expected_user_id=user_id),
             )
             return [("heart_rate", samples), ("resting_heart_rate", resting)]
         if data_type == "workouts":
-            return [("sport_records", await self.client.fetch_sport_records(start, end))]
+            return [("sport_records", await self.client.fetch_sport_records(start, end, expected_user_id=user_id))]
         key = FETCH_KEY[data_type]
-        return [(key, await self.client.fetch_key(key, start, end))]
+        return [(key, await self.client.fetch_key(key, start, end, expected_user_id=user_id))]
 
     def _map(
         self, data_type: str, buckets: list[tuple[str, list[dict]]], user_id: str
@@ -210,9 +210,16 @@ class SyncEngine:
         user_id = job["user_id"]
         mode = job.get("mode") or "incremental"
         self.db.touch_sync_attempt(user_id, data_type)
-        start, end = self.plan_range(data_type, mode, job.get("start_date"), job.get("end_date"), user_id)
-        ranges = self.chunk_ranges(start, end)
-        self.db.ensure_chunks(job["id"], ranges)
+        existing_job = self.db.job_detail(job["id"])
+        chunks = existing_job["chunks"] if existing_job else []
+        if chunks:
+            start, end = chunks[0]["start_date"], chunks[-1]["end_date"]
+            chunk_count = len(chunks)
+        else:
+            start, end = self.plan_range(data_type, mode, job.get("start_date"), job.get("end_date"), user_id)
+            ranges = self.chunk_ranges(start, end)
+            self.db.ensure_chunks(job["id"], ranges)
+            chunk_count = len(ranges)
 
         total_changed = 0
         total_records = 0
@@ -227,7 +234,7 @@ class SyncEngine:
                 attempt += 1
                 try:
                     self.db.mark_chunk(job["id"], seq, "running")
-                    buckets = await self._fetch(data_type, chunk_start, chunk_end)
+                    buckets = await self._fetch(data_type, chunk_start, chunk_end, user_id)
                     rows = self._map(data_type, buckets, user_id)
                     for source, items in buckets:
                         if items:
@@ -250,7 +257,10 @@ class SyncEngine:
                         failed = str(exc)
                         self.db.mark_chunk(job["id"], seq, "failed", 0, str(exc))
                         break
-                except (MiCloudError, auth_mod.MiAuthenticationError) as exc:
+                except auth_mod.MiAuthenticationError as exc:
+                    self.db.mark_chunk(job["id"], seq, "failed", 0, str(exc))
+                    raise
+                except MiCloudError as exc:
                     if attempt >= self.settings.retry_attempts:
                         failed = str(exc)
                         self.db.mark_chunk(job["id"], seq, "failed", 0, str(exc))
@@ -286,7 +296,7 @@ class SyncEngine:
             "end_date": end,
             "records": total_records,
             "changed": total_changed,
-            "chunks": len(ranges),
+            "chunks": chunk_count,
         }
 
     # --- enqueue helpers -----------------------------------------------------

@@ -23,7 +23,7 @@ export default function HeartPage() {
   const end = isoDay();
 
   const samples = useApi(
-    () => api.heartRate(start, end, undefined, range === "today" ? 3000 : 4000),
+    () => api.heartRate(start, end, undefined, range === "today" ? 3000 : 4000, "range"),
     [start, end, refreshKey]
   );
   const resting = useApi(() => api.trends("resting_hr", start, end, "day"), [start, end, refreshKey]);
@@ -91,6 +91,7 @@ export default function HeartPage() {
           </h3>
           <span className="faint text-[12px]">
             {summary?.count ? `${fmtInt(summary.count)} 个样本 · 均值 ${fmtNum(summary.avg, 0)}` : "无样本"}
+            {summary?.truncated ? ` · 曲线抽样 ${fmtInt(points.length)} 点` : null}
           </span>
         </div>
         {samples.loading && !samples.data ? (

@@ -79,6 +79,7 @@ class AuthManager:
         self.cipher = cipher
         self.transport = transport
         self._session: Session | None = None
+        self._session_binding: str | None = None
         self._client: httpx.AsyncClient | None = None
         self._login_lock = asyncio.Lock()
         self._epoch = 0
@@ -126,17 +127,20 @@ class AuthManager:
             "user_id": user_id,
             "pass_token": pass_token,
             "region": str(payload.get("region") or row["region"] or self.settings.region),
+            "_secret": row["secret"],
+            "_binding_id": row["binding_id"],
         }
 
-    def _persist(self, session: Session) -> None:
-        secret = self.cipher.encrypt_json(
+    def _encrypt_session(self, session: Session) -> str:
+        return self.cipher.encrypt_json(
             {
                 "user_id": session.user_id,
                 "pass_token": session.pass_token,
                 "region": session.region,
             }
         )
-        self.db.save_credentials(session.user_id, session.region, secret)
+    def _persist_binding(self, session: Session) -> str:
+        return self.db.save_credentials(session.user_id, session.region, self._encrypt_session(session))
 
     def save_credentials(self, user_id: str, pass_token: str, region: str | None = None) -> None:
         session = Session(
@@ -146,10 +150,11 @@ class AuthManager:
             cookies="",
             region=region or self.settings.region,
         )
-        self._persist(session)
+        self._persist_binding(session)
 
     def forget(self) -> None:
         self._session = None
+        self._session_binding = None
         self.db.clear_credentials()
 
     # --- session lifecycle ------------------------------------------------
@@ -159,47 +164,53 @@ class AuthManager:
         return self._epoch
 
     def is_connected(self) -> bool:
-        return self._session is not None
+        row = self.db.load_credentials()
+        return self._session is not None and row is not None and row["binding_id"] == self._session_binding
 
-    async def ensure_session(self) -> Session:
-        if self._session is not None:
-            return self._session
+    def _credentials_for(self, expected_user_id: str | None) -> dict:
+        creds = self.stored_credentials()
+        if creds is None:
+            raise MiAuthenticationError("尚未登录小米账号")
+        if expected_user_id is not None and creds["user_id"] != expected_user_id:
+            raise MiAuthenticationError("小米账号绑定已变更，请重新同步")
+        return creds
+
+    async def _renew_bound_session(self, creds: dict) -> Session:
+        await self._wait_for_cooldown()
+        session = await self._exchange_token(creds["user_id"], creds["pass_token"], creds["region"])
+        if session.user_id != creds["user_id"]:
+            raise MiAuthenticationError("小米会话与当前绑定账号不一致")
+        if not self.db.replace_credential_secret(creds["_secret"], self._encrypt_session(session)):
+            raise MiAuthenticationError("小米账号绑定已变更，请重新同步")
+        self._session_binding = creds["_binding_id"]
+        self._session = session
+        self._epoch += 1
+        self.last_error = None
+        return session
+
+    async def ensure_session(self, *, expected_user_id: str | None = None) -> Session:
         async with self._login_lock:
-            if self._session is not None:
+            creds = self._credentials_for(expected_user_id)
+            if self._session is not None and self._session_binding == creds["_binding_id"]:
                 return self._session
-            creds = self.stored_credentials()
-            if creds is None:
-                raise MiAuthenticationError("尚未登录小米账号")
-            await self._wait_for_cooldown()
-            session = await self._exchange_token(creds["user_id"], creds["pass_token"], creds["region"])
-            self._session = session
-            self._epoch += 1
-            self.last_error = None
-            return session
+            return await self._renew_bound_session(creds)
 
-    async def refresh(self, observed_epoch: int) -> bool:
+    async def refresh(self, observed_epoch: int, *, expected_user_id: str | None = None) -> bool:
         """Refresh after a 401. Concurrent callers coalesce on one login."""
         async with self._login_lock:
-            if self._session is not None and self._epoch != observed_epoch:
-                return True
-            creds = self.stored_credentials()
-            if creds is None:
-                self._session = None
-                return False
-            await self._wait_for_cooldown()
             try:
-                session = await self._exchange_token(
-                    creds["user_id"], creds["pass_token"], creds["region"]
-                )
+                creds = self._credentials_for(expected_user_id)
+                if (self._session is not None and self._epoch != observed_epoch
+                        and self._session_binding == creds["_binding_id"]):
+                    return True
+                await self._renew_bound_session(creds)
             except Exception as exc:  # noqa: BLE001
                 self.last_error = f"登录状态续期失败：{exc}"
                 logger.warning("Mi session refresh failed: %s", exc)
                 self._session = None
+                self._session_binding = None
                 self._epoch += 1
                 return False
-            self._session = session
-            self._epoch += 1
-            self.last_error = None
             return True
 
     async def _wait_for_cooldown(self) -> None:
@@ -260,7 +271,6 @@ class AuthManager:
             cookies="; ".join(cookie_parts),
             region=region or self.settings.region,
         )
-        self._persist(session)
         logger.info("Mi session established for user %s***", new_user[:3])
         return session
 
@@ -325,22 +335,30 @@ class AuthManager:
     async def complete_qr(self, user_id: str, pass_token: str, region: str | None = None) -> Session:
         """Persist the scanned credentials and prove them by opening a session."""
         target_region = region or self.settings.region
-        session = await self._exchange_token(user_id, pass_token, target_region)
-        self._session = session
-        self._epoch += 1
-        self.last_error = None
-        return session
+        async with self._login_lock:
+            session = await self._exchange_token(user_id, pass_token, target_region)
+            if session.user_id != user_id:
+                raise MiAuthenticationError("小米会话与扫码账号不一致")
+            self._session_binding = self._persist_binding(session)
+            self._session = session
+            self._epoch += 1
+            self.last_error = None
+            return session
 
     # --- status -----------------------------------------------------------
 
     def status(self) -> dict:
-        creds = self.stored_credentials()
-        session = self._session
+        return self.status_for(self.stored_credentials())
+
+    def status_for(self, creds: dict | None) -> dict:
+        binding = creds["_binding_id"] if creds else None
+        session = self._session if binding and self._session_binding == binding else None
         connected = session is not None
         return {
             "configured": creds is not None,
             "connected": connected,
             "user_id_masked": _mask(creds["user_id"]) if creds else None,
+            "binding_id": binding,
             "region": (session.region if session else (creds["region"] if creds else self.settings.region)),
             "last_error": self.last_error,
         }

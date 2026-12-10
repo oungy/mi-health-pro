@@ -7,7 +7,10 @@ import httpx
 import pytest
 
 from mihp.security import CredentialCipher
+from mihp.services.scheduler import AUTO_SYNC_SETTING, Worker
+from mihp.services.sync import SyncEngine
 from mihp.xiaomi.auth import AuthManager, MiAuthenticationError
+from mihp.xiaomi.client import MiCloudClient
 
 LOGIN_PREFIX = "&&&START&&&"
 
@@ -76,6 +79,66 @@ def test_token_login_persists_rotated_credentials(settings, db, login_transport)
     payload = cipher.decrypt_json(stored["secret"])
     assert payload["pass_token"] == "rotated-token"
     assert payload["pass_token"] != "stored-token"
+
+
+async def test_worker_session_follows_active_account_binding(settings, db, cipher):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "account.xiaomi.com":
+            user = "second" if "userId=second;" in request.headers["cookie"] else "first"
+            return httpx.Response(200, text=_login_payload(user, f"rotated-{user}"))
+        return httpx.Response(200, headers={"set-cookie": "serviceToken=fixture"})
+
+    api_auth = AuthManager(settings, db, cipher, transport=_transport(handler))
+    worker_auth = AuthManager(settings, db, cipher, transport=_transport(handler))
+    try:
+        await api_auth.complete_qr("first", "fixture-first")
+        assert (await worker_auth.ensure_session()).user_id == "first"
+        assert api_auth.status()["connected"]
+
+        api_auth.save_credentials("second", "fixture-second")
+        assert (await worker_auth.ensure_session()).user_id == "second"
+        assert api_auth.stored_credentials()["user_id"] == "second"
+        with pytest.raises(MiAuthenticationError):
+            await worker_auth.ensure_session(expected_user_id="first")
+        assert (await worker_auth.ensure_session(expected_user_id="second")).user_id == "second"
+
+        api_auth.forget()
+        assert not worker_auth.is_connected()
+    finally:
+        await api_auth.aclose()
+        await worker_auth.aclose()
+
+
+async def test_worker_writes_records_for_only_the_active_account(settings, db, cipher, monkeypatch):
+    auth = AuthManager(settings, db, cipher, transport=_transport(lambda request: (
+        httpx.Response(200, text=_login_payload("active"))
+        if request.url.host == "account.xiaomi.com" else httpx.Response(200)
+    )))
+    cloud = MiCloudClient(settings, auth)
+
+    async def send(session, path, payload, sign_path):
+        assert session.user_id == "active"
+        assert payload["key"] == "heart_rate" or payload["key"] == "resting_heart_rate"
+        return {"data_list": [{"time": 1767315600, "zone_offset": 28800, "value": {"bpm": 71}}]}
+
+    monkeypatch.setattr(cloud, "_send", send)
+    engine = SyncEngine(settings, db, auth, cloud)
+    worker = Worker(settings, db, auth, cloud, engine)
+    db.set_setting(AUTO_SYNC_SETTING, "0")
+    old_job = db.create_job("previous", "heart_rate", priority=10)
+    auth.save_credentials("active", "fixture")
+    active_job = db.create_job(
+        "active", "heart_rate", mode="backfill", start_date="2026-01-02", end_date="2026-01-02",
+    )
+
+    try:
+        assert await worker.run_once()
+        assert db.job_detail(active_job)["status"] == "done"
+        assert db.job_detail(old_job)["status"] == "pending"
+        assert db.query("SELECT DISTINCT user_id FROM heart_rate_samples") == [{"user_id": "active"}]
+        assert db.query("SELECT DISTINCT user_id FROM raw_records") == [{"user_id": "active"}]
+    finally:
+        await worker.aclose()
 
 
 def test_login_rejects_non_xiaomi_redirect(settings, db):

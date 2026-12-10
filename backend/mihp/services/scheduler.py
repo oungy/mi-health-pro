@@ -64,14 +64,22 @@ class Worker:
 
     # --- scheduling -------------------------------------------------------
 
-    def _due(self, user_id: str, data_type: str, interval: int) -> bool:
+    def _schedule(self, user_id: str, data_type: str, interval: int) -> bool:
         state = self.db.get_sync_state(user_id, data_type)
-        if not state or not state.get("last_success_at"):
-            return True
-        last = parse_dt(state["last_success_at"])
-        if last is None:
-            return True
-        return utcnow() - last >= timedelta(minutes=interval)
+        if not state:
+            return self.db.schedule_incremental(user_id, data_type)
+        now = utcnow()
+        failures = state["consecutive_failures"]
+        last_attempt = parse_dt(state["last_attempt_at"])
+        if failures and last_attempt is not None:
+            retry_minutes = min(2 ** min(failures - 1, 6), 60)
+            if now - last_attempt < timedelta(minutes=retry_minutes):
+                return False
+        last_success = parse_dt(state["last_success_at"])
+        due = last_success is None or now - last_success >= timedelta(minutes=interval)
+        if due or failures:
+            return self.db.schedule_incremental(user_id, data_type, allow_new=due)
+        return False
 
     def schedule_due(self, user_id: str) -> int:
         if not auto_sync_enabled(self.db):
@@ -80,9 +88,7 @@ class Worker:
         created = 0
         for data_type in DATA_TYPES:
             interval = interval_for(data_type, configured_minutes)
-            due = self._due(user_id, data_type, interval)
-            if due:
-                self.db.create_job(user_id, data_type, mode="incremental")
+            if self._schedule(user_id, data_type, interval):
                 created += 1
         return created
 
@@ -93,12 +99,12 @@ class Worker:
         if creds is None:
             return False
         self.schedule_due(creds["user_id"])
-        job = self.db.claim_job()
+        job = self.db.claim_job(user_id=creds["user_id"])
         if job is None:
             return False
         try:
             if not self.auth.is_connected():
-                await self.auth.ensure_session()
+                await self.auth.ensure_session(expected_user_id=job["user_id"])
             result = await self.engine.run_job(job)
             status = "done" if result["status"] == "ok" else "error"
             self.db.finish_job(job["id"], status, result.get("error"))

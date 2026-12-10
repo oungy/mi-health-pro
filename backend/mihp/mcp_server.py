@@ -85,7 +85,10 @@ def build_mcp(
         sample_type: str | None = None,
         limit: int | None = None,
     ) -> dict:
-        """查询心率样本。sample_type 可选 resting / active / passive；limit 取最近 N 条。"""
+        """查询心率样本。sample_type 可选 resting / active / passive。
+
+        limit 限制返回的最近样本数，统计覆盖完整查询区间。
+        """
         return query.heart_rate(start_date, end_date, sample_type, limit)
 
     @mcp.tool()
@@ -117,7 +120,10 @@ def build_mcp(
     def trends(metric: str, start_date: str, end_date: str, granularity: str = "day") -> dict:
         """趋势序列。metric: steps, distance_km, active_kcal, sleep_minutes,
         workout_minutes, workout_kcal, resting_hr, avg_hr, spo2, stress,
-        weight_kg, bmi, body_fat_pct。granularity: day/week/month。"""
+        weight_kg, bmi, body_fat_pct。granularity: day/week/month。
+
+        distance_km 以公里返回。步数、距离、时长和热量按周或月累计。
+        """
         return query.trends(metric, start_date, end_date, granularity)
 
     @mcp.tool()

@@ -28,7 +28,7 @@ function Shell() {
       themeMode={mode}
       onCycleTheme={cycle}
     >
-      <Routes>
+      <Routes key={status?.account.binding_id ?? "unbound"}>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/heart" element={<HeartPage />} />
         <Route path="/sleep" element={<SleepPage />} />

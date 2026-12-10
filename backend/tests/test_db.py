@@ -125,3 +125,40 @@ def test_raw_records_are_deduplicated(db: Database, rows: int):
     db.save_raw("u1", "steps", items)
     count = db.scalar("SELECT COUNT(*) FROM raw_records")
     assert count == rows
+def test_account_job_claim_leaves_other_accounts_pending(db):
+    unrelated = db.create_job("other", "sleep", priority=10)
+    own = db.create_job("active", "sleep", priority=100)
+
+    assert db.claim_job(user_id="active")["id"] == own
+    assert db.job_detail(unrelated)["status"] == "pending"
+
+
+def test_credential_rotation_preserves_new_binding(db):
+    db.save_credentials("active", "cn", "current-secret")
+
+    assert not db.replace_credential_secret("outdated-secret", "rotated-old-secret")
+    assert db.load_credentials()["secret"] == "current-secret"
+    assert db.replace_credential_secret("current-secret", "rotated-current-secret")
+    assert db.load_credentials()["secret"] == "rotated-current-secret"
+
+
+def test_legacy_credentials_gain_stable_binding_without_losing_secret(tmp_path):
+    db = Database(tmp_path / "legacy.db")
+    try:
+        db.conn.executescript("""
+            CREATE TABLE credentials (
+                id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, region TEXT NOT NULL,
+                secret TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            INSERT INTO credentials VALUES (1, 'legacy', 'cn', 'fixture-secret', 'then', 'then');
+        """)
+
+        db.init()
+        legacy = db.load_credentials()
+        assert legacy["user_id"] == "legacy"
+        assert legacy["secret"] == "fixture-secret"
+        assert legacy["binding_id"]
+        db.init()
+        assert db.load_credentials()["binding_id"] == legacy["binding_id"]
+    finally:
+        db.close()

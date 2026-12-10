@@ -64,6 +64,7 @@ export type Account = {
   configured: boolean;
   connected: boolean;
   user_id_masked: string | null;
+  binding_id: string | null;
   region: string;
   last_error: string | null;
 };
@@ -267,9 +268,9 @@ export const api = {
   overview: (date?: string) => request<Overview>(`/overview${query({ date })}`),
   daily: (start?: string, end?: string) =>
     request<{ days: DayActivity[]; start: string; end: string }>(`/daily${query({ start, end })}`),
-  heartRate: (start?: string, end?: string, sampleType?: string, limit?: number) =>
+  heartRate: (start?: string, end?: string, sampleType?: string, limit?: number, sampling?: "latest" | "range") =>
     request<{ samples: HeartSample[]; summary: HeartSummary; start: string; end: string }>(
-      `/heart-rate${query({ start, end, sample_type: sampleType, limit })}`
+      `/heart-rate${query({ start, end, sample_type: sampleType, limit, sampling })}`
     ),
   sleep: (start?: string, end?: string, includeNaps = true) =>
     request<{ sessions: SleepSession[]; summary: SleepSummary; start: string; end: string }>(

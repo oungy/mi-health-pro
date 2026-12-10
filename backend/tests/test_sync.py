@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mihp.config import Settings
 from mihp.db import Database
-from mihp.services.sync import SyncEngine
+from mihp.services.scheduler import Worker
+from mihp.services.sync import DATA_TYPES, SyncEngine
 from mihp.timeutil import today
 from mihp.xiaomi.client import MiCloudError
 
@@ -21,14 +24,14 @@ class FakeCloud:
         self.failures = failures
         self.calls: list[tuple[str, str, str, str]] = []
 
-    async def fetch_key(self, key: str, start: str, end: str):
+    async def fetch_key(self, key: str, start: str, end: str, *, expected_user_id: str | None = None):
         self.calls.append(("key", key, start, end))
         if self.failures > 0:
             self.failures -= 1
             raise MiCloudError("simulated cloud failure")
         return self.data.get(key, [])
 
-    async def fetch_sport_records(self, start: str, end: str):
+    async def fetch_sport_records(self, start: str, end: str, *, expected_user_id: str | None = None):
         self.calls.append(("sport", "sport", start, end))
         if self.failures > 0:
             self.failures -= 1
@@ -170,3 +173,75 @@ async def test_raw_payload_is_retained(settings: Settings, db: Database):
     raw = db.query_one("SELECT payload FROM raw_records")
     assert raw is not None
     assert json.loads(raw["payload"])["value"] == json.dumps({"steps": 7})
+
+
+async def test_scheduled_failure_backs_off_and_resumes_existing_chunks(settings, db, auth, monkeypatch):
+    settings = replace(settings, backfill_days=14, retry_attempts=1)
+    now = datetime(2026, 1, 14, 15, 59, 30, tzinfo=UTC)
+    today_in_shanghai = "2026-01-14"
+    monkeypatch.setattr("mihp.db._now", lambda: now.isoformat())
+    monkeypatch.setattr("mihp.services.scheduler.utcnow", lambda: now)
+    monkeypatch.setattr("mihp.services.sync.today", lambda _: today_in_shanghai)
+
+    class IntermittentCloud(FakeCloud):
+        offline = True
+
+        async def fetch_key(self, key, start, end, **kwargs):
+            rows = await super().fetch_key(key, start, end, **kwargs)
+            if self.offline and start == "2026-01-08":
+                raise MiCloudError("simulated outage")
+            return rows
+
+    cloud = IntermittentCloud()
+    auth.save_credentials("u1", "fixture")
+    monkeypatch.setattr(auth, "is_connected", lambda: True)
+    engine = SyncEngine(settings, db, auth, cloud)
+    worker = Worker(settings, db, auth, cloud, engine)
+    for data_type in DATA_TYPES:
+        if data_type != "sleep":
+            db.mark_sync_success("u1", data_type, None)
+
+    assert await worker.run_once()
+    [job] = db.list_jobs()
+    assert job["status"] == "error"
+    assert [chunk["status"] for chunk in db.job_detail(job["id"])["chunks"]] == ["done", "failed"]
+
+    now += timedelta(seconds=30)
+    today_in_shanghai = "2026-01-15"
+    assert not await worker.run_once()
+
+    cloud.offline = False
+    now += timedelta(seconds=30)
+    assert await worker.run_once()
+    [retried_job] = db.list_jobs()
+    assert retried_job["id"] == job["id"]
+    assert retried_job["status"] == "done"
+    assert retried_job["attempts"] == 2
+    assert [(start, end) for _, _, start, end in cloud.calls] == [
+        ("2026-01-01", "2026-01-07"),
+        ("2026-01-08", "2026-01-14"),
+        ("2026-01-08", "2026-01-14"),
+    ]
+
+
+async def test_incremental_retry_does_not_wait_for_the_normal_interval(settings, db, auth, monkeypatch):
+    settings = replace(settings, backfill_days=1, retry_attempts=1)
+    now = datetime(2026, 1, 14, 8, tzinfo=UTC)
+    monkeypatch.setattr("mihp.db._now", lambda: now.isoformat())
+    monkeypatch.setattr("mihp.services.scheduler.utcnow", lambda: now)
+    auth.save_credentials("u1", "fixture")
+    monkeypatch.setattr(auth, "is_connected", lambda: True)
+    cloud = FakeCloud(failures=1)
+    worker = Worker(settings, db, auth, cloud, SyncEngine(settings, db, auth, cloud))
+    for data_type in DATA_TYPES:
+        db.mark_sync_success("u1", data_type, None)
+    job_id = db.create_job("u1", "body_measurements", priority=10)
+
+    assert await worker.run_once()
+    assert db.job_detail(job_id)["status"] == "error"
+
+    now += timedelta(minutes=1)
+    assert await worker.run_once()
+    [job] = db.list_jobs()
+    assert job["id"] == job_id
+    assert job["status"] == "done"

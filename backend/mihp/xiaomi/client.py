@@ -183,13 +183,14 @@ class MiCloudClient:
         *,
         sign_path: str | None = None,
         attempts: int = 3,
+        expected_user_id: str | None = None,
     ) -> dict[str, Any]:
         last_error: Exception | None = None
         for attempt in range(attempts):
-            session = await self.auth.ensure_session()
-            observed_epoch = self.auth.epoch
             await self._wait_cooldown()
             await self.bucket.acquire()
+            session = await self.auth.ensure_session(expected_user_id=expected_user_id)
+            observed_epoch = self.auth.epoch
             try:
                 result = await self._send(session, path, payload, sign_path or path)
                 self.last_error = None
@@ -206,11 +207,10 @@ class MiCloudClient:
             except MiAuthenticationError as exc:
                 last_error = exc
                 logger.info("Mi cloud auth rejected on %s; refreshing session", path)
-                refreshed = await self.auth.refresh(observed_epoch)
-                if not refreshed:
+                if attempt == attempts - 1 or not await self.auth.refresh(
+                    observed_epoch, expected_user_id=expected_user_id
+                ):
                     raise
-                if attempt == attempts - 1:
-                    break
                 continue
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 last_error = exc
@@ -272,7 +272,9 @@ class MiCloudClient:
 
     # --- data endpoints ----------------------------------------------------
 
-    async def _paginate(self, path: str, payload: dict[str, Any], key: str) -> list[dict]:
+    async def _paginate(
+        self, path: str, payload: dict[str, Any], key: str, *, expected_user_id: str | None = None,
+    ) -> list[dict]:
         items: list[dict] = []
         next_key: str | None = None
         seen: set[str] = set()
@@ -280,7 +282,7 @@ class MiCloudClient:
             body = dict(payload)
             if next_key:
                 body["next_key"] = next_key
-            result = await self._post(path, body)
+            result = await self._post(path, body, expected_user_id=expected_user_id)
             chunk = result.get(key)
             if isinstance(chunk, list):
                 items.extend(item for item in chunk if isinstance(item, dict))
@@ -299,18 +301,18 @@ class MiCloudClient:
         return items
 
     async def fetch_key(
-        self, key: str, start: str, end: str, *, tag: str | None = None
+        self, key: str, start: str, end: str, *, tag: str | None = None, expected_user_id: str | None = None
     ) -> list[dict]:
         start_ts, end_ts = self._range_timestamps(start, end)
         payload: dict[str, Any] = {"start_time": start_ts, "end_time": end_ts, "key": key}
         if tag:
             payload["tag"] = tag
-        return await self._paginate(DATA_PATH, payload, "data_list")
+        return await self._paginate(DATA_PATH, payload, "data_list", expected_user_id=expected_user_id)
 
-    async def fetch_sport_records(self, start: str, end: str) -> list[dict]:
+    async def fetch_sport_records(self, start: str, end: str, *, expected_user_id: str | None = None) -> list[dict]:
         start_ts, end_ts = self._range_timestamps(start, end)
         payload = {"start_time": start_ts, "end_time": end_ts, "limit": 50}
-        return await self._paginate(SPORT_PATH, payload, "sport_records")
+        return await self._paginate(SPORT_PATH, payload, "sport_records", expected_user_id=expected_user_id)
 
 
 __all__ = [
