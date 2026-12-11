@@ -34,10 +34,10 @@
     "win": {
       "target": ["nsis", "zip"],
       "icon": "icon.ico",
-      "artifactName": "Mi-Health-Pro-${version}-windows-${arch}-portable.${ext}"
+      "artifactName": "Mi-Health-Pro-${version}-portable.${ext}"
     },
     "nsis": {
-      "artifactName": "Mi-Health-Pro-${version}-windows-${arch}-setup.${ext}",
+      "artifactName": "Mi-Health-Pro-${version}-windows-${arch}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,

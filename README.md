@@ -21,8 +21,8 @@ Windows x64 提供两种下载，运行所需组件都已随包提供。
 
 | 版本 | 如何打开 |
 | --- | --- |
-| **[安装版 EXE](https://github.com/oungy/mi-health-pro/releases/download/v0.2.0/Mi-Health-Pro-0.2.0-windows-x64-setup.exe)** | 双击安装包，完成后从开始菜单或桌面启动。 |
-| **[绿色版 ZIP](https://github.com/oungy/mi-health-pro/releases/download/v0.2.0/Mi-Health-Pro-0.2.0-windows-x64-portable.zip)** | 解压整个 ZIP，再双击解压目录里的 `Mi Health Pro.exe`。 |
+| **[安装版 EXE](https://github.com/oungy/mi-health-pro/releases/download/v0.2.0/Mi-Health-Pro-0.2.0-windows-x64.exe)** | 双击安装包，完成后从开始菜单或桌面启动。 |
+| **[绿色版 ZIP](https://github.com/oungy/mi-health-pro/releases/download/v0.2.0/Mi-Health-Pro-0.2.0-portable.zip)** | 解压整个 ZIP，再双击解压目录里的 `Mi Health Pro.exe`。 |
 
 [查看最新发行页与更新记录](https://github.com/oungy/mi-health-pro/releases/latest)。当前发行包未签名，Windows 可能显示未知发布者提示。
 
