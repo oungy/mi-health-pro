@@ -130,7 +130,7 @@ async def qr_start(
             "token": token,
             "login_url": started["login_url"],
             "expires_in": started["expires_in"],
-            "hint": "使用小米运动健康 App 扫码登录",
+            "hint": "用手机上支持打开网页的扫码工具扫描，在小米账号页面登录并确认",
         },
     }
 

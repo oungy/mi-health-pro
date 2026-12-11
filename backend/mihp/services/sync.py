@@ -18,7 +18,7 @@ from ..db import TABLES, Database
 from ..timeutil import iso_utc, parse_dt, shift_days, today, zone
 from ..xiaomi import auth as auth_mod
 from ..xiaomi.client import MiCloudClient, MiCloudError, MiRateLimitError
-from ..xiaomi.mapping import map_daily, map_records, record_time
+from ..xiaomi.mapping import DAILY_ACTIVITY_REPORTS, map_daily, map_records, record_time
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +133,17 @@ class SyncEngine:
         unlabelled bucket would make one overwrite the other.
         """
         if data_type == "daily_activity":
-            steps, calories = await asyncio.gather(
+            items = await asyncio.gather(
                 self.client.fetch_key("steps", start, end, expected_user_id=user_id),
                 self.client.fetch_key("calories", start, end, expected_user_id=user_id),
+                *(
+                    self.client.fetch_daily_report(
+                        source.split(":", 1)[1], start, end, expected_user_id=user_id,
+                    )
+                    for source in DAILY_ACTIVITY_REPORTS
+                ),
             )
-            return [("steps", steps), ("calories", calories)]
+            return list(zip(("steps", "calories", *DAILY_ACTIVITY_REPORTS), items, strict=True))
         if data_type == "heart_rate":
             samples, resting = await asyncio.gather(
                 self.client.fetch_key("heart_rate", start, end, expected_user_id=user_id),
@@ -156,7 +162,7 @@ class SyncEngine:
         series = dict(buckets)
         if data_type == "daily_activity":
             return map_daily(
-                series.get("steps", []), series.get("calories", []), user_id, tz
+                series.get("steps", []), series.get("calories", []), user_id, tz, reports=series,
             )
         if data_type == "heart_rate":
             return map_records("heart_rate", series.get("heart_rate", []), user_id, tz) + map_records(

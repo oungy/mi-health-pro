@@ -8,6 +8,7 @@ import pytest
 
 from mihp.config import Settings
 from mihp.db import Database
+from mihp.services.diagnostics import Diagnostics
 from mihp.services.scheduler import Worker
 from mihp.services.sync import DATA_TYPES, SyncEngine
 from mihp.timeutil import today
@@ -37,6 +38,10 @@ class FakeCloud:
             self.failures -= 1
             raise MiCloudError("simulated cloud failure")
         return self.data.get("sport", [])
+
+    async def fetch_daily_report(self, key: str, start: str, end: str, *, expected_user_id: str | None = None):
+        self.calls.append(("daily_report", key, start, end))
+        return self.data.get(f"daily_report:{key}", [])
 
 
 def make_engine(settings: Settings, db: Database, cloud: FakeCloud) -> SyncEngine:
@@ -112,6 +117,34 @@ async def test_cursor_advances_after_success_only(settings: Settings, db: Databa
     state = db.get_sync_state("u1", "daily_activity")
     assert state["cursor_at"].startswith("2026-01-02")
     assert state["consecutive_failures"] == 0
+
+
+async def test_activity_day_reports_replace_legacy_totals_and_survive_reparse(settings, db):
+    day = "2026-01-02"
+    midnight = int(datetime(2026, 1, 2, tzinfo=UTC).timestamp())
+    minute = _item({"steps": 1200, "distance": 750, "calories": 200}, midnight + 3600)
+    db.save_raw("u1", "daily_activity", [minute], source="steps")
+    diagnostics = Diagnostics(db, settings)
+    diagnostics.reparse("daily_activity", "u1")
+    assert db.scalar("SELECT steps FROM daily_activity") == 1200
+
+    cloud = FakeCloud({
+        "steps": [minute],
+        "daily_report:steps": [_item({"steps": 710, "distance": 480}, midnight)],
+        "daily_report:calories": [_item({"calories": 135}, midnight)],
+        "daily_report:intensity": [_item({"duration": 28}, midnight)],
+    })
+    engine = make_engine(settings, db, cloud)
+    job_id = db.create_job("u1", "daily_activity", start_date=day, end_date=day)
+    result = await engine.run_job(db.claim_job(user_id="u1"))
+
+    assert result["status"] == "ok"
+    assert db.job_detail(job_id)["chunks"][0]["status"] == "done"
+    query = "SELECT steps, distance_m, active_kcal, active_minutes FROM daily_activity WHERE date = ?"
+    assert db.query_one(query, (day,)) == {
+        "steps": 710, "distance_m": 480, "active_kcal": 135, "active_minutes": 28,
+    }
+    assert diagnostics.reparse("daily_activity", "u1")["unchanged"] == 1
 
 
 @pytest.mark.asyncio

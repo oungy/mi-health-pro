@@ -86,7 +86,7 @@ export default function OverviewPage() {
             <div className="flex-1">
               <h2 className="text-[18px] font-semibold">连接你的小米账号</h2>
               <p className="muted mt-1 text-[13px] leading-relaxed">
-                使用小米运动健康 App 扫码登录。凭据会以 Fernet 加密保存在本机，只有同步任务会使用它。
+                用手机上支持打开网页的扫码工具扫描二维码，再在小米账号页面完成登录。凭据会加密保存在本机。
               </p>
             </div>
             <Link to="/settings?login=1">
@@ -101,6 +101,8 @@ export default function OverviewPage() {
   const activity = data?.activity;
   const hasAnyData =
     (activity?.steps ?? 0) > 0 ||
+    (activity?.active_kcal ?? 0) > 0 ||
+    (activity?.active_minutes ?? 0) > 0 ||
     (data?.heart.samples ?? 0) > 0 ||
     Boolean(data?.sleep) ||
     (data?.spo2.samples ?? 0) > 0;
@@ -148,7 +150,9 @@ export default function OverviewPage() {
               <div className="label" style={{ color: "#0A84FF" }}>
                 活动时间
               </div>
-              <div className="display mt-1">{fmtInt(activity?.active_minutes ?? 0)}</div>
+              <div className="display mt-1">
+                {activity?.active_minutes_available === false ? "—" : fmtInt(activity?.active_minutes ?? 0)}
+              </div>
               <div className="faint mt-1 text-[12px]">分钟 · 目标 {fmtInt(activity?.goals.active_minutes)}</div>
             </div>
           </div>

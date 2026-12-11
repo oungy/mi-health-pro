@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import signal
+from collections.abc import Callable
 from datetime import timedelta
 
 from ..config import Settings
@@ -126,7 +127,7 @@ class Worker:
             self.db.finish_job(job["id"], "error", f"{type(exc).__name__}: {exc}")
         return True
 
-    async def run_forever(self) -> None:
+    async def run_forever(self, on_ready: Callable[[], None] | None = None) -> None:
         recovered = self.db.recover_interrupted_jobs()
         if recovered:
             logger.warning("requeued %s interrupted job(s)", recovered)
@@ -135,6 +136,8 @@ class Worker:
             self.settings.worker_poll_seconds,
             configured_interval(self.settings, self.db),
         )
+        if on_ready is not None:
+            on_ready()
         while not self._stop.is_set():
             worked = False
             try:

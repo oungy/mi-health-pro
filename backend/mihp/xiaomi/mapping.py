@@ -91,54 +91,101 @@ def _int(value: Any) -> int | None:
 
 # --- daily activity --------------------------------------------------------
 
+DAILY_ACTIVITY_REPORTS = {
+    "daily_report:steps": {"steps": "steps", "distance": "distance_m"},
+    "daily_report:calories": {"calories": "active_kcal"},
+    "daily_report:intensity": {"duration": "active_minutes"},
+}
+
+
+def _activity_number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _minute_items(items: Iterable[dict], field: str) -> Iterable[tuple[datetime, dict, dict]]:
+    """Keep the strongest report for each minute when devices report in parallel."""
+    minutes: dict[int, tuple[datetime, dict, dict]] = {}
+    scores: dict[int, tuple[float, datetime]] = {}
+    for item in items:
+        when = _record_dt(item)
+        payload = _payload(item)
+        value = _activity_number(payload.get(field))
+        if when is None or value is None:
+            continue
+        minute = int(when.timestamp()) // 60
+        score = (value, _dt(item.get("update_time")) or when)
+        if minute not in scores or score > scores[minute]:
+            scores[minute] = score
+            minutes[minute] = (when, item, payload)
+    return minutes.values()
+
+
+def _mark_activity_time(bucket: dict, when: datetime, item: dict) -> None:
+    bucket["timezone"] = item.get("zone_name") or bucket["timezone"]
+    stamp = iso_utc(when)
+    if bucket["collected_at"] is None or stamp > bucket["collected_at"]:
+        bucket["collected_at"] = stamp
+
+
+def _apply_daily_reports(buckets: dict, reports: dict[str, list[dict]]) -> None:
+    for source, fields in DAILY_ACTIVITY_REPORTS.items():
+        latest: dict[tuple[str, str], datetime] = {}
+        for item in reports.get(source, []):
+            when = _dt(item.get("time"))
+            if when is None:
+                continue
+            day = when.date().isoformat()
+            updated = _dt(item.get("update_time")) or when
+            payload = _payload(item)
+            for field, column in fields.items():
+                value = _activity_number(payload.get(field))
+                previous = latest.get((day, column))
+                if value is None or (previous is not None and updated <= previous):
+                    continue
+                latest[(day, column)] = updated
+                bucket = buckets[day]
+                bucket[column] = value
+                _mark_activity_time(bucket, updated, item)
+
 
 def map_daily(
-    steps_items: Iterable[dict], calorie_items: Iterable[dict], user_id: str, tz: str
+    steps_items: Iterable[dict], calorie_items: Iterable[dict], user_id: str, tz: str,
+    *, reports: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     buckets: dict[str, dict[str, Any]] = defaultdict(
         lambda: {
             "steps": 0,
             "distance_m": 0.0,
             "active_kcal": 0.0,
+            "active_minutes": None,
             "timezone": tz,
             "collected_at": None,
         }
     )
-    seen = 0
-    for item in steps_items:
-        when = _record_dt(item)
-        if when is None:
-            continue
-        payload = _payload(item)
-        day = local_date(when, tz)
-        bucket = buckets[day]
-        bucket["steps"] += _int(payload.get("steps")) or 0
-        bucket["distance_m"] += _num(payload.get("distance")) or 0.0
-        bucket["active_kcal"] += _num(payload.get("calories")) or 0.0
-        bucket["timezone"] = item.get("zone_name") or bucket["timezone"]
-        stamp = iso_utc(when)
-        if bucket["collected_at"] is None or stamp > bucket["collected_at"]:
-            bucket["collected_at"] = stamp
-        seen += 1
+    for when, item, payload in _minute_items(steps_items, "steps"):
+        bucket = buckets[local_date(when, tz)]
+        bucket["steps"] += _activity_number(payload.get("steps")) or 0
+        bucket["distance_m"] += _activity_number(payload.get("distance")) or 0.0
+        bucket["active_kcal"] += _activity_number(payload.get("calories")) or 0.0
+        _mark_activity_time(bucket, when, item)
 
-    # A dedicated "calories" series, when the account has one, is authoritative
-    # for active energy; the steps payload's calories field is a fallback.
+    # Keep a minutes-based fallback for dates without a usable cloud report.
     calorie_totals: dict[str, float] = defaultdict(float)
-    for item in calorie_items:
-        when = _record_dt(item)
-        if when is None:
-            continue
-        payload = _payload(item)
+    for when, item, payload in _minute_items(calorie_items, "calories"):
         day = local_date(when, tz)
-        calorie_totals[day] += _num(payload.get("calories")) or 0.0
-        bucket = buckets[day]
-        bucket["timezone"] = item.get("zone_name") or bucket["timezone"]
-        stamp = iso_utc(when)
-        if bucket["collected_at"] is None or stamp > bucket["collected_at"]:
-            bucket["collected_at"] = stamp
+        calorie_totals[day] += _activity_number(payload.get("calories")) or 0.0
+        _mark_activity_time(buckets[day], when, item)
 
     for day, total in calorie_totals.items():
         buckets[day]["active_kcal"] = total
+    if reports:
+        _apply_daily_reports(buckets, reports)
 
     rows = []
     for day in sorted(buckets):
@@ -153,7 +200,7 @@ def map_daily(
                 "active_kcal": round(float(bucket["active_kcal"]), 2),
                 "total_kcal": None,
                 "floors": None,
-                "active_minutes": None,
+                "active_minutes": int(bucket["active_minutes"]) if bucket["active_minutes"] is not None else None,
                 "timezone": bucket["timezone"],
                 "collected_at": bucket["collected_at"],
             }

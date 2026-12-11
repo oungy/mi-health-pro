@@ -20,7 +20,13 @@ from typing import Any
 
 from ..config import Settings
 from ..db import TABLES, Database
-from ..xiaomi.mapping import item_time, map_daily, map_records, value_payload
+from ..xiaomi.mapping import (
+    DAILY_ACTIVITY_REPORTS,
+    item_time,
+    map_daily,
+    map_records,
+    value_payload,
+)
 
 SAMPLE_SIZE = 600
 RECENT_PREVIEW = 3
@@ -95,7 +101,12 @@ class Diagnostics:
         tz = self.settings.timezone
         if data_type == "daily_activity":
             steps, calories = self._split(data_type, items)
-            return map_daily(steps, calories, user_id, tz)
+            reports = {source: [] for source in DAILY_ACTIVITY_REPORTS}
+            for item in items:
+                source = item.get("__source")
+                if source in reports:
+                    reports[source].append(item)
+            return map_daily(steps, calories, user_id, tz, reports=reports)
         if data_type == "heart_rate":
             normal, resting = self._split(data_type, items)
             return map_records("heart_rate", normal, user_id, tz) + map_records(

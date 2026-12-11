@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import QRCode from "qrcode";
+import { version } from "../../package.json";
 import { api, sessionApi, type ApiKeyRecord } from "../lib/api";
 import { useApp } from "../lib/context";
 import { useApi } from "../lib/useApi";
@@ -18,6 +19,7 @@ const INTERVALS = [
 ];
 
 export default function SettingsPage() {
+  const desktop = (window as Window & { mihpDesktop?: boolean }).mihpDesktop === true;
   const { status, reloadStatus, bump } = useApp();
   const [params, setParams] = useSearchParams();
   const settings = useApi(() => api.settings(), []);
@@ -66,7 +68,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="设置" subtitle="账号、同步、MCP 与访问控制" />
+      <PageHeader title="设置" subtitle={desktop ? "账号、同步与桌面数据" : "账号、同步、MCP 与访问控制"} />
 
       {notice ? (
         <Card className="rise mt-5 py-3">
@@ -169,8 +171,19 @@ export default function SettingsPage() {
         </Card>
       </div>
 
+      {desktop ? (
+        <div className="mt-4">
+          <Card className="rise">
+            <h3 className="text-[15px] font-semibold">桌面数据</h3>
+            <p className="muted mt-1 text-[13px]">
+              使用窗口顶部的「应用」菜单打开数据目录，或从旧部署导入数据库和主密钥。
+            </p>
+          </Card>
+        </div>
+      ) : null}
+
       {/* MCP */}
-      <div className="mt-4">
+      {!desktop && <div className="mt-4">
         <Card className="rise rise-3">
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-[15px] font-semibold">MCP 接入</h3>
@@ -211,10 +224,10 @@ export default function SettingsPage() {
             ))}
           </div>
         </Card>
-      </div>
+      </div>}
 
       {/* API keys */}
-      <div className="mt-4">
+      {!desktop && <div className="mt-4">
         <Card className="rise rise-4">
           <h3 className="text-[15px] font-semibold">API Key</h3>
           <p className="faint mt-1 text-[12px]">
@@ -269,10 +282,10 @@ export default function SettingsPage() {
             )}
           </div>
         </Card>
-      </div>
+      </div>}
 
       {/* security */}
-      {settings.data && !settings.data.require_auth ? (
+      {!desktop && settings.data && !settings.data.require_auth ? (
         <div className="mt-4">
           <Card className="rise">
             <div className="flex items-start gap-3">
@@ -296,7 +309,7 @@ export default function SettingsPage() {
       ) : null}
 
       {/* system access */}
-      <div className="mt-4">
+      {!desktop && <div className="mt-4">
         <Card className="rise">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -318,13 +331,13 @@ export default function SettingsPage() {
             </Button>
           </div>
         </Card>
-      </div>
+      </div>}
 
       {/* about */}
       <div className="mt-4">
         <Card className="rise">
           <h3 className="mb-2 text-[15px] font-semibold">关于</h3>
-          <DefinitionRow label="版本" value="0.1.0" />
+          <DefinitionRow label="版本" value={version} />
           <DefinitionRow label="数据来源" value="小米运动健康（中国区）" />
           <DefinitionRow label="协议" value="hlth.io.mi.com · RC4 + SHA1 签名" mono />
           <DefinitionRow label="许可证" value="MIT" />
@@ -463,9 +476,9 @@ function LoginModal({
         ) : null}
         {state === "waiting" ? (
           <p className="muted mt-4 text-center text-[13px]">
-            打开「小米运动健康」App → 我的 → 扫一扫
+            用手机上支持打开网页的扫码工具扫描二维码
             <br />
-            扫描后请在手机上确认登录
+            在打开的小米账号页面按提示登录并确认
           </p>
         ) : null}
         {state === "confirmed" ? (

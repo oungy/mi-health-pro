@@ -31,7 +31,7 @@ curl -s localhost:8000/api/status | head -c 400
 
 ## 2. 登录
 
-打开 `http://<host>:8000` → 设置 → 扫码登录。扫码成功后 worker 会自动回填历史数据；
+打开 `http://<host>:8000` → 设置 → 扫码登录。用支持打开网页的手机扫码工具扫描二维码，在小米账号页面登录并确认。扫码成功后 worker 会自动回填历史数据；
 在「同步」页面可以看到每种数据的游标与任务队列。
 
 ## 3. 反向代理
@@ -91,6 +91,18 @@ docker compose up -d
 ```
 
 备份内容包含加密后的凭据；没有 `master.key` 时凭据无法解密，所以**必须连主密钥一起备份**。
+
+### 从 Docker 导出到 Windows 桌面版
+
+在原项目目录打开 PowerShell，将数据导出到一个新的空文件夹。
+
+```powershell
+New-Item -ItemType Directory -Path .\mihp-export
+docker compose stop api worker
+docker compose cp api:/data/. .\mihp-export\
+```
+
+把 `mihp-export` 文件夹交给桌面版的 **应用 → 导入旧数据…**。如果原部署通过 `MIHP_MASTER_KEY` 传入密钥，请将当时使用的原始密钥写入导出文件夹的 `master.key`。
 
 ## 5. 资源与限流
 

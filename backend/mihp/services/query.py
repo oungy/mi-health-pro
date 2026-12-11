@@ -256,6 +256,7 @@ class QueryService:
                 "distance_m": float(activity["distance_m"]) if activity else 0.0,
                 "active_kcal": kcal,
                 "active_minutes": active_minutes,
+                "active_minutes_available": activity is not None and activity["active_minutes"] is not None,
                 "goals": dict(DEFAULT_GOALS),
                 "rings": {
                     "steps": min(1.0, steps / DEFAULT_GOALS["steps"]),
@@ -316,6 +317,7 @@ class QueryService:
                 "distance_m": 0.0,
                 "active_kcal": 0.0,
                 "active_minutes": 0,
+                "active_minutes_available": False,
                 "goals": dict(DEFAULT_GOALS),
                 "rings": {"steps": 0.0, "active_kcal": 0.0, "active_minutes": 0.0},
             },

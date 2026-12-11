@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 from mihp.xiaomi.mapping import (
     map_abnormal,
@@ -55,6 +56,44 @@ def test_daily_activity_prefers_dedicated_calorie_series():
 def test_daily_activity_never_invents_a_zero_day():
     rows = map_daily([], [], USER, TZ)
     assert rows == []
+
+
+def test_daily_activity_day_reports_override_minute_samples_by_calendar_day():
+    report_time = int(datetime(2026, 1, 2, tzinfo=UTC).timestamp())
+    steps = [item({"steps": 900, "distance": 400, "calories": 54}, report_time + 43200)]
+    calories = [item({"calories": 80}, report_time + 43200)]
+    reports = {
+        "daily_report:steps": [
+            item({"steps": 600, "distance": 399, "calories": 17}, report_time, update_time=report_time + 600),
+            item({"steps": 480, "distance": 320}, report_time, update_time=report_time + 60),
+        ],
+        "daily_report:calories": [item({"calories": 45}, report_time)],
+        "daily_report:intensity": [item({"duration": 0}, report_time)],
+    }
+
+    rows = map_daily(steps, calories, USER, "America/Los_Angeles", reports=reports)
+
+    assert len(rows) == 1
+    assert rows[0]["date"] == "2026-01-02"
+    assert rows[0]["steps"] == 600
+    assert rows[0]["distance_m"] == 399
+    assert rows[0]["active_kcal"] == 45
+    assert rows[0]["active_minutes"] == 0
+
+
+def test_daily_activity_fallback_deduplicates_overlapping_device_minutes():
+    steps = [
+        item({"steps": 50, "distance": 35}, 1767315600, sid="band"),
+        item({"steps": 20, "distance": 15}, 1767315610, sid="phone"),
+        item({"steps": 30, "distance": 20}, 1767315660, sid="phone"),
+    ]
+    calories = [item({"calories": 8}, 1767315600), item({"calories": 5}, 1767315640)]
+    [row] = map_daily(steps, calories, USER, TZ)
+
+    assert row["steps"] == 80
+    assert row["distance_m"] == 55
+    assert row["active_kcal"] == 8
+    assert row["active_minutes"] is None
 
 
 def test_heart_rate_filters_impossible_values_and_marks_type():

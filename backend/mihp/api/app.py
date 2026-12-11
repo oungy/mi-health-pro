@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .. import __version__
 from ..api import (
     routes_admin,
     routes_auth,
@@ -60,7 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Mi Health Pro",
-        version="0.1.0",
+        version=__version__,
         description=(
             "本地优先的小米运动健康数据中心。REST 与 MCP 共享同一查询层；"
             "数据来自 https://hlth.io.mi.com，不做任何模拟。"

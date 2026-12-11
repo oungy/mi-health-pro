@@ -1,0 +1,49 @@
+{
+  "name": "mi-health-pro-desktop",
+  "version": "0.2.0",
+  "description": "Windows desktop client for Mi Health Pro",
+  "author": "Mi Health Pro contributors",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "build:win": "node build.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.mihealthpro.desktop",
+    "productName": "Mi Health Pro",
+    "directories": {
+      "output": "../dist/desktop"
+    },
+    "files": [
+      "main.cjs",
+      "services.cjs",
+      "startup/**/*"
+    ],
+    "extraResources": [
+      { "from": "../.run/desktop-build/frozen/mihp-backend", "to": "backend" },
+      { "from": "../frontend/dist", "to": "web" },
+      { "from": "../LICENSE", "to": "LICENSE-Mi-Health-Pro.txt" },
+      { "from": "../THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" },
+      { "from": "../.run/desktop-build/runtime-notices.txt", "to": "LICENSES-runtime.txt" }
+    ],
+    "win": {
+      "target": ["nsis", "zip"],
+      "icon": "icon.ico",
+      "artifactName": "Mi-Health-Pro-${version}-windows-${arch}-portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "Mi-Health-Pro-${version}-windows-${arch}-setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

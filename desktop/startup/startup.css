@@ -1,0 +1,17 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, "Microsoft YaHei UI", sans-serif;
+  background: #f5f5f7;
+  color: #202124;
+}
+
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+main { width: min(84vw, 31rem); padding: 2rem 0; }
+h1 { margin: 0; font-size: 1.65rem; }
+p { margin: .8rem 0 1.4rem; color: #54575e; white-space: pre-wrap; overflow-wrap: anywhere; }
+button { border: 0; border-radius: .55rem; padding: .7rem 1.1rem; background: #0863c4; color: white; font: inherit; cursor: pointer; }
+
+@media (prefers-color-scheme: dark) {
+  :root { background: #1c1c1e; color: #f5f5f7; }
+  p { color: #b7bac0; }
+}

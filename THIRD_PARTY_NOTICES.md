@@ -20,6 +20,12 @@ Mi Health Pro 的协议实现是对小米运动健康私有接口的**独立实�
   运动秒级明细与 GPS 轨迹，应从 MIT 许可的 `better-mi-fitness-sync`（`miclient`）
   派生，而不是从 AGPL 项目派生。
 
+日常活动的日汇总日期和字段也参考了 [mifit 的公开验证记录](https://github.com/Jenwein/mifit)。
+
+## Windows 发行包
+
+Electron 和 Chromium 的许可文本随发行包提供。安装或解压后，`resources/LICENSES-runtime.txt` 汇集了构建时使用的 CPython 和应用依赖的许可文本。
+
 ## 商标
 
 小米、Mi Fitness、小米运动健康是小米公司的商标。本项目为非官方项目，与小米公司

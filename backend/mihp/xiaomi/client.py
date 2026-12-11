@@ -13,7 +13,7 @@ import json
 import logging
 import random
 import time
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
 from typing import Any
 from urllib.parse import urlencode
@@ -28,6 +28,7 @@ from .crypto import decrypt_b64, encrypt_b64, gen_nonce, signature, signed_nonce
 logger = logging.getLogger(__name__)
 
 DATA_PATH = "/app/v1/data/get_fitness_data_by_time"
+DAILY_REPORT_PATH = "/app/v1/data/get_aggregated_fitness_data_by_time"
 SPORT_PATH = "/app/v1/data/get_sport_records_by_time"
 
 AUTH_CODES = {401, 403, -6, -10001}
@@ -308,6 +309,21 @@ class MiCloudClient:
         if tag:
             payload["tag"] = tag
         return await self._paginate(DATA_PATH, payload, "data_list", expected_user_id=expected_user_id)
+
+    async def fetch_daily_report(
+        self, key: str, start: str, end: str, *, expected_user_id: str | None = None,
+    ) -> list[dict]:
+        # The report's UTC-midnight timestamp labels the calendar date. The API
+        # excludes the lower bound, so send the previous day's key.
+        first = datetime.combine(date.fromisoformat(start) - timedelta(days=1), dtime.min, tzinfo=UTC)
+        last = datetime.combine(date.fromisoformat(end), dtime.min, tzinfo=UTC)
+        payload = {
+            "tag": "daily_report", "key": key, "reverse": True, "limit": 50,
+            "start_time": int(first.timestamp()), "end_time": int(last.timestamp()),
+        }
+        return await self._paginate(
+            DAILY_REPORT_PATH, payload, "data_list", expected_user_id=expected_user_id,
+        )
 
     async def fetch_sport_records(self, start: str, end: str, *, expected_user_id: str | None = None) -> list[dict]:
         start_ts, end_ts = self._range_timestamps(start, end)

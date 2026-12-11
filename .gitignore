@@ -9,6 +9,7 @@ __pycache__/
 # 前端
 node_modules/
 frontend/dist/
+/dist/
 *.tsbuildinfo
 
 # 数据与密钥

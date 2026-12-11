@@ -210,6 +210,7 @@ export type Overview = {
     distance_m: number;
     active_kcal: number;
     active_minutes: number;
+    active_minutes_available?: boolean;
     goals: Record<string, number>;
     rings: { steps: number; active_kcal: number; active_minutes: number };
   };
