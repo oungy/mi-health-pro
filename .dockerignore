@@ -1,0 +1,19 @@
+# Build only the application. Keep local databases, .env, test runs, archives
+# and Windows node_modules out of the Linux build context.
+**
+!backend/Dockerfile
+!backend/README.md
+!backend/pyproject.toml
+!backend/mihp/*.py
+!backend/mihp/api/*.py
+!backend/mihp/services/*.py
+!backend/mihp/xiaomi/*.py
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/tailwind.config.js
+!frontend/postcss.config.js
+!frontend/src/**
+!frontend/public/**
