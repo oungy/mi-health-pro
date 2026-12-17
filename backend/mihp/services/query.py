@@ -12,7 +12,7 @@ Every method returns the same envelope:
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from ..config import Settings
 from ..db import Database, parse_json_column
@@ -483,67 +483,63 @@ class QueryService:
     # --- spo2 / stress -------------------------------------------------------
 
     def spo2(self, start: str | None = None, end: str | None = None, limit: int | None = None) -> dict:
-        user_id = self._user_id()
-        start, end = self._range(start, end, 7)
-        if user_id is None:
-            return self._ok({"samples": [], "summary": {}}, None, [], None)
-        rows = self.db.query(
-            "SELECT ts, local_date, spo2_pct FROM spo2_samples "
-            "WHERE user_id = ? AND local_date BETWEEN ? AND ? ORDER BY ts",
-            (user_id, start, end),
-        )
-        if limit and len(rows) > limit:
-            rows = rows[-limit:]
-        values = [row["spo2_pct"] for row in rows]
-        daily: dict[str, list[int]] = {}
-        for row in rows:
-            daily.setdefault(row["local_date"], []).append(row["spo2_pct"])
-        summary = {
-            "count": len(rows),
-            "min": min(values) if values else None,
-            "max": max(values) if values else None,
-            "avg": round(sum(values) / len(values), 1) if values else None,
-            "low_count": len([value for value in values if value < 95]),
-            "daily_avg": {day: round(sum(vals) / len(vals), 1) for day, vals in sorted(daily.items())},
-        }
-        return self._ok(
-            {"samples": rows, "summary": summary, "start": start, "end": end},
-            user_id,
-            ["spo2"],
-            rows[-1]["ts"] if rows else None,
-        )
+        return self._vital_samples("spo2", start, end, limit)
 
     def stress(self, start: str | None = None, end: str | None = None, limit: int | None = None) -> dict:
+        return self._vital_samples("stress", start, end, limit)
+
+    def _vital_samples(
+        self, metric: Literal["spo2", "stress"], start: str | None, end: str | None, limit: int | None,
+    ) -> dict:
+        """Summarize the whole range, even when only the latest samples are requested."""
         user_id = self._user_id()
         start, end = self._range(start, end, 7)
         if user_id is None:
             return self._ok({"samples": [], "summary": {}}, None, [], None)
-        rows = self.db.query(
-            "SELECT ts, local_date, stress_score, level FROM stress_samples "
-            "WHERE user_id = ? AND local_date BETWEEN ? AND ? ORDER BY ts",
-            (user_id, start, end),
-        )
-        if limit and len(rows) > limit:
-            rows = rows[-limit:]
-        values = [row["stress_score"] for row in rows]
-        daily: dict[str, list[int]] = {}
-        for row in rows:
-            daily.setdefault(row["local_date"], []).append(row["stress_score"])
-        counts: dict[str, int] = {}
-        for row in rows:
-            counts[row["level"]] = counts.get(row["level"], 0) + 1
+
+        if metric == "spo2":
+            table, value, fields = "spo2_samples", "spo2_pct", "spo2_pct"
+            extra = ", SUM(spo2_pct < 95) AS low_count"
+        else:
+            table, value, fields = "stress_samples", "stress_score", "stress_score, level"
+            extra = ""
+        source = f"FROM {table} WHERE user_id = ? AND local_date BETWEEN ? AND ?"
+        params = (user_id, start, end)
+        # A worker may commit new samples between these reads.
+        with self.db.read_snapshot():
+            daily = self.db.query(
+                f"SELECT local_date, COUNT(*) AS n, SUM({value}) AS total, "
+                f"MIN({value}) AS minimum, MAX({value}) AS maximum{extra} "
+                f"{source} GROUP BY local_date ORDER BY local_date",
+                params,
+            )
+            if metric == "spo2":
+                breakdown = {"low_count": sum(day["low_count"] for day in daily)}
+            else:
+                levels = self.db.query(f"SELECT level, COUNT(*) AS n {source} GROUP BY level", params)
+                breakdown = {"levels": {row["level"]: row["n"] for row in levels}}
+            sql = f"SELECT ts, local_date, {fields} {source}"
+            if limit is not None and limit > 0:
+                rows = self.db.query(sql + " ORDER BY ts DESC, rowid DESC LIMIT ?", (*params, limit))
+                rows.reverse()
+            else:
+                rows = self.db.query(sql + " ORDER BY ts, rowid", params)
+
+        count = sum(day["n"] for day in daily)
         summary = {
-            "count": len(rows),
-            "avg": round(sum(values) / len(values), 1) if values else None,
-            "min": min(values) if values else None,
-            "max": max(values) if values else None,
-            "levels": counts,
-            "daily_avg": {day: round(sum(vals) / len(vals), 1) for day, vals in sorted(daily.items())},
+            "count": count,
+            "min": min((day["minimum"] for day in daily), default=None),
+            "max": max((day["maximum"] for day in daily), default=None),
+            "avg": round(sum(day["total"] for day in daily) / count, 1) if count else None,
+            **breakdown,
+            "daily_avg": {
+                day["local_date"]: round(day["total"] / day["n"], 1) for day in daily
+            },
         }
         return self._ok(
             {"samples": rows, "summary": summary, "start": start, "end": end},
             user_id,
-            ["stress"],
+            [metric],
             rows[-1]["ts"] if rows else None,
         )
 

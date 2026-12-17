@@ -29,7 +29,7 @@ export default function StressPage() {
   const start = isoDay(-days);
   const end = isoDay();
 
-  const stress = useApi(() => api.stress(start, end), [start, end, refreshKey]);
+  const stress = useApi(() => api.stress(start, end, 1), [start, end, refreshKey]);
   const summary = (stress.data?.summary ?? {}) as Summary;
   const samples = stress.data?.samples ?? [];
   const latest = samples[samples.length - 1];

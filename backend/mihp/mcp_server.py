@@ -98,12 +98,12 @@ def build_mcp(
 
     @mcp.tool()
     def spo2(start_date: str, end_date: str, limit: int | None = None) -> dict:
-        """查询血氧饱和度样本与每日均值。"""
+        """查询血氧饱和度样本与每日均值。limit 只限制最近样本数，统计覆盖完整区间。"""
         return query.spo2(start_date, end_date, limit)
 
     @mcp.tool()
     def stress(start_date: str, end_date: str, limit: int | None = None) -> dict:
-        """查询压力分数与等级分布。"""
+        """查询压力分数与等级分布。limit 只限制最近样本数，统计覆盖完整区间。"""
         return query.stress(start_date, end_date, limit)
 
     @mcp.tool()

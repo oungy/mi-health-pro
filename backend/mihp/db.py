@@ -359,6 +359,17 @@ class Database:
             self._local.conn = None
 
     @contextmanager
+    def read_snapshot(self) -> Iterator[None]:
+        """Keep related reads consistent without acquiring the writer lock."""
+        conn = self.conn
+        if conn.in_transaction:
+            yield
+            return
+        with conn:
+            conn.execute("BEGIN")
+            yield
+
+    @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         conn = self.conn
         with self._write_lock:

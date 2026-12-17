@@ -21,6 +21,21 @@ def _activity(day: str, steps: int, user: str = "u1") -> dict:
     }
 
 
+def test_read_snapshot_is_consistent_while_worker_writes(db: Database):
+    worker = Database(db.path)
+    try:
+        with db.read_snapshot():
+            assert db.scalar("SELECT COUNT(*) FROM daily_activity") == 0
+            worker.upsert("daily_activity", [_activity("2026-01-02", 1000)])
+            with db.read_snapshot():
+                assert db.scalar("SELECT COUNT(*) FROM daily_activity") == 0
+            assert db.conn.in_transaction
+        assert db.scalar("SELECT COUNT(*) FROM daily_activity") == 1
+        assert not db.conn.in_transaction
+    finally:
+        worker.close()
+
+
 def test_upsert_is_idempotent(db: Database):
     first = db.upsert("daily_activity", [_activity("2026-01-02", 1000)])
     assert first == {"records": 1, "changed": 1, "unchanged": 0}

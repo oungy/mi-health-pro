@@ -26,7 +26,7 @@ export default function SpO2Page() {
   const start = isoDay(-days);
   const end = isoDay();
 
-  const spo2 = useApi(() => api.spo2(start, end), [start, end, refreshKey]);
+  const spo2 = useApi(() => api.spo2(start, end, 20), [start, end, refreshKey]);
   const summary = (spo2.data?.summary ?? {}) as Summary;
   const samples = spo2.data?.samples ?? [];
   const latest = samples[samples.length - 1];
@@ -102,9 +102,8 @@ export default function SpO2Page() {
           <Empty title="没有记录" />
         ) : (
           <ul className="divide-y hairline">
-            {[...samples]
+            {samples.slice(-20)
               .reverse()
-              .slice(0, 20)
               .map((sample) => (
                 <li key={sample.ts} className="flex items-center justify-between py-2.5">
                   <span className="muted text-[13px]">
