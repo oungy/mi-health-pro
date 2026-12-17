@@ -100,6 +100,8 @@ export type StatusPayload = {
   last_synced_at: string | null;
   stale: boolean;
   interval_minutes: number;
+  auto_sync_enabled: boolean;
+  backfill_days: number;
   queue: { running: number; pending: number; failed: number };
   jobs: SyncJob[];
 };
@@ -206,6 +208,7 @@ export type TrendPayload = {
 export type Overview = {
   date: string;
   activity: {
+    available: boolean;
     steps: number;
     distance_m: number;
     active_kcal: number;

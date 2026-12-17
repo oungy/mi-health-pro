@@ -106,11 +106,37 @@ def test_overview_shape(client, settings, db):
     assert payload["status"] == "ok"
     data = payload["data"]
     assert data["date"] == "2026-01-02"
+    assert data["activity"]["available"] is True
     assert data["activity"]["steps"] == 8231
     assert data["activity"]["rings"]["steps"] == 1.0  # ring progress is capped
     assert data["activity"]["rings"]["active_kcal"] == pytest.approx(320 / 500)
     assert "last_synced_at" in payload["meta"]
     assert "data_as_of" in payload["meta"]
+
+
+def test_missing_activity_differs_from_a_recorded_zero(client, db, auth):
+    auth.save_credentials("u1", "fixture")
+    url = "/api/overview?date=2026-01-02"
+    assert client.get(url).json()["data"]["activity"]["available"] is False
+    db.upsert("daily_activity", [{
+        "user_id": "u1", "id": "zero", "date": "2026-01-02", "steps": 0,
+        "distance_m": 0.0, "active_kcal": 0.0,
+    }])
+    activity = client.get(url).json()["data"]["activity"]
+    assert activity["available"] is True
+    assert activity["steps"] == 0
+
+
+def test_overview_uses_the_most_recent_workout_for_freshness(client, db, auth):
+    auth.save_credentials("u1", "fixture")
+    db.upsert("workouts", [
+        {"user_id": "u1", "id": hour, "workout_id": hour, "activity_type": "walk",
+         "start_at": f"2026-01-02T{hour}:00:00+00:00", "end_at": f"2026-01-02T{hour}:20:00+00:00",
+         "local_date": "2026-01-02", "duration_minutes": 20}
+        for hour in ("08", "12")
+    ])
+    payload = client.get("/api/overview?date=2026-01-02").json()
+    assert payload["meta"]["data_as_of"] == "2026-01-02T12:00:00+00:00"
 
 
 def test_daily_series(client, settings, db):
@@ -294,6 +320,9 @@ def test_settings_roundtrip(client):
     settings = client.get("/api/settings").json()["data"]
     assert settings["sync_interval_minutes"] == 15
     assert settings["auto_sync_enabled"] is False
+    status = client.get("/api/status?include_counts=false").json()["data"]
+    assert status["auto_sync_enabled"] is False
+    assert status["backfill_days"] == settings["backfill_days"]
 
 
 @pytest.mark.parametrize(

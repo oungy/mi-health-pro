@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApp } from "../lib/context";
-import { Card, Empty, Badge, Button, Spinner } from "../components/ui";
+import { Card, Empty, Badge, Button, Modal, Spinner } from "../components/ui";
 import { PageHeader } from "../components/AppShell";
 import { Freshness } from "../components/Freshness";
 import { api } from "../lib/api";
@@ -18,33 +19,88 @@ const TYPE_LABELS: Record<string, string> = {
   abnormal_heart_beat: "异常心跳",
 };
 
+const MODE_LABELS: Record<string, string> = {
+  incremental: "更新记录",
+  backfill: "回填历史",
+  full: "完整同步",
+};
+
 export default function SyncCenterPage() {
   const { status, statusError, refreshKey, triggerSync, syncing, reloadStatus } = useApp();
-  const jobs = useApi(() => api.jobs(), [refreshKey, status?.queue.pending, status?.queue.running]);
+  const [confirmBackfill, setConfirmBackfill] = useState(false);
+  const [retryMessage, setRetryMessage] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const jobs = useApi(() => api.jobs(), [
+    refreshKey, status?.queue.pending, status?.queue.running, status?.queue.failed,
+  ]);
 
   const queue = status?.queue;
   const types = status?.types ?? [];
+  const signedIn = status?.account.configured;
+
+  const retry = async (id?: string) => {
+    setRetrying(true);
+    setRetryMessage(null);
+    try {
+      if (id) {
+        await api.retryJob(id);
+        setRetryMessage("任务已重新排队。");
+      } else {
+        const response = await api.retryFailed();
+        setRetryMessage(`已重新排队 ${response.data.retried.length} 个任务。只检查最近 200 个任务。`);
+      }
+      await reloadStatus();
+      jobs.reload();
+    } catch (error) {
+      setRetryMessage(error instanceof Error ? error.message : "重试失败，请稍后再试。");
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
     <>
       <PageHeader
         title="同步"
         subtitle={<Freshness meta={status ? { source: "local_db", data_as_of: null, last_synced_at: status.last_synced_at, stale: status.stale } : null} />}
-        action={
+        action={signedIn && (
           <div className="flex gap-2">
             <Button variant="secondary" onClick={() => void triggerSync()} loading={syncing}>
               立即同步
             </Button>
             <Button
               variant="secondary"
-              onClick={() => void triggerSync({ mode: "backfill" })}
+              onClick={() => setConfirmBackfill(true)}
               loading={syncing}
             >
               回填历史
             </Button>
           </div>
-        }
+        )}
       />
+
+      <Modal open={confirmBackfill} onClose={() => setConfirmBackfill(false)}
+        title={`回填最近 ${status?.backfill_days} 天的记录？`}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirmBackfill(false)}>取消</Button>
+            <Button onClick={() => {
+              setConfirmBackfill(false);
+              void triggerSync({ mode: "backfill" });
+            }}>开始回填</Button>
+          </div>
+        }>
+        <p className="muted text-[14px] leading-relaxed">
+          应用会重新向小米云端查询这段时间的所有指标，已保存的记录会按最新结果更新。回填比日常同步耗时更长，请保持应用运行。
+        </p>
+      </Modal>
+
+      {!signedIn ? (
+        <Card className="mt-4">
+          <Empty title="尚未登录小米账号" note="登录后才能开始同步。"
+            action={<Link to="/settings?login=1"><Button>去登录</Button></Link>} />
+        </Card>
+      ) : null}
 
       {statusError ? (
         <Card className="mt-5">
@@ -54,11 +110,14 @@ export default function SyncCenterPage() {
 
       <div className="mt-5 grid gap-4 sm:grid-cols-3">
         <Card className="rise rise-1">
-          <div className="label">同步频率</div>
+          <div className="label">自动同步</div>
           <div className="num mt-1 text-[26px] font-semibold">
-            {status?.interval_minutes ?? "—"} <span className="muted text-[13px] font-normal">分钟</span>
+            {status?.auto_sync_enabled ? `每 ${status.interval_minutes} 分钟` : "已关闭"}
           </div>
-          <div className="faint mt-1 text-[11px]">后台 worker 按类型独立调度</div>
+          <div className="faint mt-1 text-[11px]">
+            {!signedIn ? "登录后可同步健康记录。" : status?.auto_sync_enabled
+              ? "适用于活动和心率，其他指标按各自周期更新。" : "仍可点击「立即同步」手动更新。"}
+          </div>
         </Card>
         <Card className="rise rise-2">
           <div className="label">最近一次成功</div>
@@ -99,7 +158,7 @@ export default function SyncCenterPage() {
             </button>
           </div>
           {types.length === 0 ? (
-            <Empty title="还没有同步记录" note="首次登录后，worker 会自动开始回填历史数据。" />
+            <Empty title="还没有同步记录" note={signedIn ? "请确认手机已上传记录，再点击「立即同步」。" : undefined} />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-left text-[13px]">
@@ -107,7 +166,7 @@ export default function SyncCenterPage() {
                   <tr className="faint text-[11px] uppercase tracking-wide">
                     <th className="px-5 py-2 font-medium">类型</th>
                     <th className="px-3 py-2 font-medium">记录数</th>
-                    <th className="px-3 py-2 font-medium">游标</th>
+                    <th className="px-3 py-2 font-medium">同步至</th>
                     <th className="px-3 py-2 font-medium">最近成功</th>
                     <th className="px-5 py-2 font-medium">状态</th>
                   </tr>
@@ -146,17 +205,18 @@ export default function SyncCenterPage() {
           <div className="flex items-center justify-between p-5 pb-3">
             <h3 className="text-[15px] font-semibold">最近任务</h3>
             <button
-              className="text-[13px] font-medium"
+              className="text-[13px] font-medium disabled:opacity-50"
               style={{ color: "var(--accent)" }}
-              onClick={async () => {
-                await api.retryFailed();
-                await reloadStatus();
-              }}
+              disabled={retrying || !queue?.failed}
+              onClick={() => void retry()}
             >
-              重试全部失败
+              重试近期失败任务
             </button>
           </div>
-          {jobs.loading && !jobs.data ? (
+          {retryMessage ? <p role="status" className="muted px-5 py-2 text-[13px]">{retryMessage}</p> : null}
+          {jobs.error ? (
+            <Empty title="无法读取任务" note={jobs.error} action={<Button onClick={jobs.reload}>重试</Button>} />
+          ) : jobs.loading && !jobs.data ? (
             <div className="flex h-24 items-center justify-center">
               <Spinner />
             </div>
@@ -169,17 +229,15 @@ export default function SyncCenterPage() {
                   <span className="flex-1">
                     <span className="text-[13px] font-medium">{TYPE_LABELS[job.data_type] ?? job.data_type}</span>
                     <span className="faint ml-2 text-[11px]">
-                      {job.mode} · {relativeTime(job.created_at)}
+                      {MODE_LABELS[job.mode] ?? job.mode} · {relativeTime(job.created_at)}
                     </span>
                   </span>
                   {job.status === "error" || job.status === "blocked" ? (
                     <button
                       className="text-[12px] font-medium"
                       style={{ color: "var(--accent)" }}
-                      onClick={async () => {
-                        await api.retryJob(job.id);
-                        await reloadStatus();
-                      }}
+                      disabled={retrying}
+                      onClick={() => void retry(job.id)}
                     >
                       重试
                     </button>
@@ -192,19 +250,6 @@ export default function SyncCenterPage() {
         </Card>
       </div>
 
-      {!status?.account.configured ? (
-        <Card className="mt-4">
-          <Empty
-            title="尚未登录小米账号"
-            note="登录后才能开始同步。"
-            action={
-              <Link to="/settings?login=1">
-                <Button>去登录</Button>
-              </Link>
-            }
-          />
-        </Card>
-      ) : null}
     </>
   );
 }

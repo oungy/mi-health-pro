@@ -24,6 +24,7 @@ export default function OverviewPage() {
   const { status, refreshKey, triggerSync, syncing } = useApp();
   const [params] = useSearchParams();
   const today = params.get("date") || isoDay();
+  const isToday = today === isoDay();
   const weekStart = shiftDay(today, -6);
 
   const overview = useApi(() => api.overview(today), [today, refreshKey]);
@@ -34,10 +35,9 @@ export default function OverviewPage() {
   const configured = status?.account.configured ?? false;
 
   const weekDays = week.data?.days ?? [];
-  const activeWeekDays = weekDays.filter((day) => day.steps > 0).length;
-  const weekAverage = activeWeekDays
-    ? Math.round(weekDays.reduce((sum, day) => sum + day.steps, 0) / activeWeekDays)
-    : 0;
+  const weekAverage = weekDays.length
+    ? Math.round(weekDays.reduce((sum, day) => sum + day.steps, 0) / weekDays.length)
+    : null;
 
   const subtitle = (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -46,7 +46,7 @@ export default function OverviewPage() {
     </div>
   );
 
-  const action = (
+  const action = configured && (
     <Button variant="secondary" onClick={() => void triggerSync()} loading={syncing}>
       立即同步
     </Button>
@@ -100,24 +100,28 @@ export default function OverviewPage() {
 
   const activity = data?.activity;
   const hasAnyData =
-    (activity?.steps ?? 0) > 0 ||
-    (activity?.active_kcal ?? 0) > 0 ||
-    (activity?.active_minutes ?? 0) > 0 ||
+    activity?.available ||
     (data?.heart.samples ?? 0) > 0 ||
     Boolean(data?.sleep) ||
-    (data?.spo2.samples ?? 0) > 0;
+    (data?.spo2.samples ?? 0) > 0 ||
+    (data?.stress.samples ?? 0) > 0 ||
+    (data?.workouts.length ?? 0) > 0 ||
+    data?.body?.local_date === today;
+  const inProgress = Boolean(status?.queue.pending || status?.queue.running);
 
   return (
     <Shell title="摘要" subtitle={subtitle} action={action}>
       {!hasAnyData ? (
         <Card className="mb-4">
           <Empty
-            title="还没有同步到数据"
-            note="后台正在回填历史数据。如果刚刚登录，第一次同步通常需要几分钟。"
+            title="这一天还没有记录"
+            note={inProgress
+              ? "同步任务正在排队或执行，完成后这里会自动更新。"
+              : "先在手机上同步手环或手表。若缺少较早的记录，可在同步页回填历史。"}
             action={
-              <Button onClick={() => void triggerSync()} loading={syncing}>
-                立即同步
-              </Button>
+              <Link to="/sync" className="text-sm font-medium" style={{ color: "var(--accent)" }}>
+                查看同步状态
+              </Link>
             }
           />
         </Card>
@@ -134,16 +138,16 @@ export default function OverviewPage() {
               <div className="label" style={{ color: "#FF3B30" }}>
                 步数
               </div>
-              <div className="display mt-1">{fmtInt(activity?.steps ?? 0)}</div>
+              <div className="display mt-1">{activity?.available ? fmtInt(activity.steps) : "—"}</div>
               <div className="faint mt-1 text-[12px]">
-                {fmtKm(activity?.distance_m)} 公里 · 目标 {fmtInt(activity?.goals.steps)}
+                {activity?.available ? `${fmtKm(activity.distance_m)} 公里 · ` : ""}目标 {fmtInt(activity?.goals.steps)}
               </div>
             </div>
             <div>
               <div className="label" style={{ color: "#34C759" }}>
                 活动消耗
               </div>
-              <div className="display mt-1">{fmtInt(activity?.active_kcal ?? 0)}</div>
+              <div className="display mt-1">{activity?.available ? fmtInt(activity.active_kcal) : "—"}</div>
               <div className="faint mt-1 text-[12px]">千卡 · 目标 {fmtInt(activity?.goals.active_kcal)}</div>
             </div>
             <div>
@@ -151,7 +155,7 @@ export default function OverviewPage() {
                 活动时间
               </div>
               <div className="display mt-1">
-                {activity?.active_minutes_available === false ? "—" : fmtInt(activity?.active_minutes ?? 0)}
+                {activity?.active_minutes_available ? fmtInt(activity.active_minutes) : "—"}
               </div>
               <div className="faint mt-1 text-[12px]">分钟 · 目标 {fmtInt(activity?.goals.active_minutes)}</div>
             </div>
@@ -164,7 +168,7 @@ export default function OverviewPage() {
         <div className="mb-4 flex items-baseline justify-between">
           <h3 className="text-[15px] font-semibold">近 7 天步数</h3>
           <span className="faint text-[12px]">
-            日均 {fmtInt(weekAverage)}
+            {weekDays.length ? `有记录的 ${weekDays.length} 天日均 ${fmtInt(weekAverage)} 步` : "暂无记录"}
           </span>
         </div>
         <BarChart
@@ -194,7 +198,7 @@ export default function OverviewPage() {
               <span className="muted text-[13px]">次/分</span>
             </div>
             <div className="faint mt-1 text-[12px]">
-              {data?.heart.latest_bpm ? `最近测量 ${fmtTime(data.heart.latest_at)}` : "今日暂无测量"}
+              {data?.heart.latest_bpm ? `最近测量 ${fmtTime(data.heart.latest_at)}` : "暂无测量"}
               {data?.heart.resting_bpm ? ` · 静息 ${data.heart.resting_bpm}` : ""}
             </div>
             <div className="mt-3 opacity-90">
@@ -214,7 +218,7 @@ export default function OverviewPage() {
           <Card className="rise rise-3 h-full">
             <div className="flex items-start justify-between">
               <div className="label flex items-center gap-1.5" style={{ color: "#5E5CE6" }}>
-                <IconMoon size={15} /> 昨晚睡眠
+                <IconMoon size={15} /> {isToday ? "昨晚睡眠" : "夜间睡眠"}
               </div>
               <IconChevron size={15} className="faint" />
             </div>
@@ -255,7 +259,7 @@ export default function OverviewPage() {
               <span className="muted text-[13px]">%</span>
             </div>
             <div className="faint mt-1 text-[12px]">
-              {data?.spo2.samples ? `今日 ${data.spo2.samples} 次测量` : "今日暂无测量"}
+              {data?.spo2.samples ? `${data.spo2.samples} 次测量` : "暂无测量"}
               {data?.spo2.min ? ` · 最低 ${data.spo2.min}%` : ""}
             </div>
           </Card>
@@ -285,7 +289,7 @@ export default function OverviewPage() {
       {/* workouts */}
       <div className="mt-8">
         <div className="mb-3 flex items-end justify-between px-1">
-          <h2 className="text-[17px] font-semibold tracking-tight">今日运动</h2>
+          <h2 className="text-[17px] font-semibold tracking-tight">{isToday ? "今日运动" : "当日运动"}</h2>
           <Link to="/workouts" className="text-[13px] font-medium" style={{ color: "var(--accent)" }}>
             全部
           </Link>
@@ -294,7 +298,7 @@ export default function OverviewPage() {
           {(data?.workouts ?? []).length === 0 ? (
             <Empty
               icon={<IconRun size={26} />}
-              title="今天还没有运动记录"
+              title="这一天没有运动记录"
               note="小米手环 / 手表的运动记录会在同步后出现在这里。"
             />
           ) : (
@@ -364,7 +368,7 @@ export default function OverviewPage() {
                 <div className="faint text-[11px]">%</div>
               </div>
             </div>
-            <div className="faint mt-4 text-[11px]">最近测量 {fmtTime(data.body.ts)}</div>
+            <div className="faint mt-4 text-[11px]">最近测量 {data.body.local_date} {fmtTime(data.body.ts)}</div>
           </Card>
         </div>
       ) : null}

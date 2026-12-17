@@ -43,7 +43,8 @@ export default function SettingsPage() {
     try {
       await api.saveSettings(body);
       settings.reload();
-      setNotice("已保存，worker 会按新配置调度");
+      void reloadStatus();
+      setNotice("已保存。正在进行的同步任务会继续执行。");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "保存失败");
     } finally {
@@ -157,6 +158,8 @@ export default function SettingsPage() {
             </div>
             <button
               role="switch"
+              aria-label="自动同步"
+              disabled={saving || !settings.data}
               aria-checked={settings.data?.auto_sync_enabled ?? true}
               onClick={() => void save({ auto_sync_enabled: !(settings.data?.auto_sync_enabled ?? true) })}
               className="relative h-7 w-12 rounded-pill transition-colors"
@@ -342,7 +345,7 @@ export default function SettingsPage() {
           <DefinitionRow label="协议" value="hlth.io.mi.com · RC4 + SHA1 签名" mono />
           <DefinitionRow label="许可证" value="MIT" />
           <p className="faint mt-3 text-[11px] leading-relaxed">
-            本项目与小米公司无隶属关系，使用非公开接口，接口变更可能导致同步失效。所有数据仅保存在你自己的数据库中。
+            本项目与小米公司无隶属关系，使用非公开接口，接口变更可能导致同步失效。登录凭据加密保存，健康记录保存在本地数据库中。请妥善保管数据目录和备份。
           </p>
         </Card>
       </div>

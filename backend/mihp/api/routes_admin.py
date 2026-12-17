@@ -9,7 +9,12 @@ from pydantic import BaseModel, Field
 
 from ..db import Database
 from ..security import issue_api_key
-from ..services.scheduler import AUTO_SYNC_SETTING, INTERVAL_SETTING, configured_interval
+from ..services.scheduler import (
+    AUTO_SYNC_SETTING,
+    INTERVAL_SETTING,
+    auto_sync_enabled,
+    configured_interval,
+)
 from .deps import Principal, current_principal, get_db
 
 router = APIRouter(prefix="/api", tags=["admin"])
@@ -47,7 +52,7 @@ def read_settings(
         "data": {
             "sync_interval_minutes": configured_interval(settings, db),
             "min_interval_minutes": settings.min_interval_minutes,
-            "auto_sync_enabled": db.get_setting(AUTO_SYNC_SETTING) not in ("0", "false"),
+            "auto_sync_enabled": auto_sync_enabled(db),
             "timezone": settings.timezone,
             "region": settings.region,
             "require_auth": settings.require_auth,

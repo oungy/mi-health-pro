@@ -60,6 +60,9 @@ export function AppProvider({ children, includeCounts = false }: {
       const changed = previousStatus.current
         ? syncDataChanged(previousStatus.current, data)
         : data.types.some((type) => type.last_success_at);
+      if (previousStatus.current?.account.binding_id !== data.account.binding_id) {
+        setLastAction(null);
+      }
       if (changed) bump();
       previousStatus.current = data;
       setStatus(data);
@@ -86,7 +89,7 @@ export function AppProvider({ children, includeCounts = false }: {
       setLastAction(null);
       try {
         const payload = await api.sync({ mode: "incremental", ...options });
-        setLastAction(`已排队 ${payload.data.enqueued.length} 个同步任务`);
+        setLastAction(`已排队 ${payload.data.enqueued.length} 个同步任务，可在「同步」页查看进度。`);
         await reloadStatus();
       } catch (error) {
         setLastAction(error instanceof Error ? error.message : "同步请求失败");
@@ -96,6 +99,12 @@ export function AppProvider({ children, includeCounts = false }: {
     },
     [reloadStatus]
   );
+
+  useEffect(() => {
+    if (!lastAction) return;
+    const timer = setTimeout(() => setLastAction(null), 6000);
+    return () => clearTimeout(timer);
+  }, [lastAction]);
 
   useEffect(() => {
     const needCounts = includeCounts && !countsRequested.current;

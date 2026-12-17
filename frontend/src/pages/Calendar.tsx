@@ -6,7 +6,7 @@ import { useApp } from "../lib/context";
 import { Card, Empty, Spinner } from "../components/ui";
 import { Freshness } from "../components/Freshness";
 import { PageHeader } from "../components/AppShell";
-import { fmtDayWithWeek, fmtDurationShort, fmtInt, isoMonth } from "../lib/format";
+import { fmtDayWithWeek, fmtDurationShort, fmtInt, isoDay, isoMonth } from "../lib/format";
 import { IconChevron, IconRun } from "../components/Icons";
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
@@ -32,7 +32,9 @@ export default function CalendarPage() {
   const maxSteps = Math.max(1, ...days.map((day) => day.steps ?? 0));
   const first = days[0]?.date ? new Date(`${days[0].date}T12:00:00`) : null;
   const offset = first ? (first.getDay() + 6) % 7 : 0;
-  const active = days.find((day) => day.date === selected) ?? days[days.length - 1];
+  const today = isoDay();
+  const active = days.find((day) => day.date === selected)
+    ?? days.find((day) => day.date === today) ?? days[days.length - 1];
 
   return (
     <>
@@ -81,7 +83,8 @@ export default function CalendarPage() {
               const number = Number(day.date.slice(8, 10));
               const intensity = day.steps ? Math.min(1, day.steps / maxSteps) : 0;
               const isSelected = active?.date === day.date;
-              const hasData = Boolean(day.steps || day.sleep_minutes || day.workouts);
+              const hasData = day.steps !== null || day.sleep_minutes !== null || day.workouts > 0
+                || day.resting_hr !== null || day.spo2 !== null || day.stress !== null;
               return (
                 <button
                   key={day.date}
@@ -95,7 +98,7 @@ export default function CalendarPage() {
                   }}
                 >
                   <span className={`num font-medium ${hasData ? "" : "faint"}`}>{number}</span>
-                  {day.steps ? (
+                  {day.steps !== null ? (
                     <span className="num mt-0.5 text-[9px] leading-none faint">
                       {day.steps >= 10000 ? `${Math.round(day.steps / 1000)}k` : day.steps}
                     </span>

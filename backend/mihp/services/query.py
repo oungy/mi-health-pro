@@ -25,7 +25,7 @@ from ..timeutil import (
     utcnow,
 )
 from ..xiaomi.auth import AuthManager
-from .scheduler import configured_interval
+from .scheduler import auto_sync_enabled, configured_interval
 
 # Metric -> how it is aggregated from the normalized tables.
 METRICS: dict[str, tuple[str, str]] = {
@@ -160,6 +160,8 @@ class QueryService:
             "last_synced_at": last_sync,
             "stale": stale,
             "interval_minutes": configured_interval(self.settings, self.db),
+            "auto_sync_enabled": auto_sync_enabled(self.db),
+            "backfill_days": self.settings.backfill_days,
             "queue": {
                 "running": counts.get("running", 0),
                 "pending": counts.get("pending", 0),
@@ -253,6 +255,7 @@ class QueryService:
         data = {
             "date": day,
             "activity": {
+                "available": activity is not None,
                 "steps": steps,
                 "distance_m": float(activity["distance_m"]) if activity else 0.0,
                 "active_kcal": kcal,
@@ -300,7 +303,7 @@ class QueryService:
             stress_rows[-1]["ts"] if stress_rows else None,
             body["ts"] if body else None,
             activity["collected_at"] if activity else None,
-            workouts[0]["start_at"] if workouts else None,
+            workouts[-1]["start_at"] if workouts else None,
         ]
         as_of = max([value for value in candidates if value], default=None)
         return self._ok(
@@ -314,6 +317,7 @@ class QueryService:
         return {
             "date": day,
             "activity": {
+                "available": False,
                 "steps": 0,
                 "distance_m": 0.0,
                 "active_kcal": 0.0,
