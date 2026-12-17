@@ -67,6 +67,25 @@ def test_plan_range_applies_overlap_from_cursor(settings: Settings, db: Database
     assert start_hr == "2026-01-10"
 
 
+@pytest.mark.parametrize(
+    ("mode", "start_date", "expected"),
+    [
+        ("incremental", None, "2026-01-29"),
+        ("backfill", None, "2026-01-02"),
+        ("full", None, "2026-01-02"),
+        ("backfill", "2026-01-08", "2026-01-08"),
+    ],
+)
+def test_manual_backfill_revisits_history_with_an_existing_cursor(
+    settings, db, mode, start_date, expected,
+):
+    engine = make_engine(settings, db, FakeCloud())
+    db.mark_sync_success("u1", "heart_rate", "2026-01-29T08:00:00+00:00")
+    assert engine.plan_range("heart_rate", mode, start_date, "2026-01-31", "u1") == (
+        expected, "2026-01-31",
+    )
+
+
 def test_chunks_respect_chunk_days(settings: Settings, db: Database):
     engine = make_engine(settings, db, FakeCloud())
     ranges = engine.chunk_ranges("2026-01-01", "2026-01-15")

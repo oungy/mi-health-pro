@@ -94,7 +94,9 @@ class SyncEngine:
         end = end_date or today(tz)
         if start_date:
             start = start_date
-        elif mode == "full":
+        elif mode in ("backfill", "full"):
+            # The sync page requests a backfill without specifying dates.
+            # Only incremental jobs should skip history before the cursor.
             start = shift_days(end, -(self.settings.backfill_days - 1))
         else:
             state = self.db.get_sync_state(user_id, data_type)
