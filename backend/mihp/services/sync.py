@@ -309,6 +309,26 @@ class SyncEngine:
 
     # --- enqueue helpers -----------------------------------------------------
 
+    @staticmethod
+    def validate_request(
+        targets: list[str], mode: str, start_date: str | None, end_date: str | None,
+    ) -> None:
+        unknown = [t for t in targets if t not in DATA_TYPES]
+        if unknown:
+            raise ValueError(f"unknown data type(s): {', '.join(unknown)}")
+        if mode not in ("incremental", "backfill", "full"):
+            raise ValueError("未知的同步模式")
+        for value in (start_date, end_date):
+            if value is not None:
+                try:
+                    parsed = date.fromisoformat(value)
+                except ValueError as exc:
+                    raise ValueError("请选择有效的同步日期（YYYY-MM-DD）") from exc
+                if parsed.isoformat() != value:
+                    raise ValueError("同步日期请使用 YYYY-MM-DD 格式")
+        if start_date and end_date and start_date > end_date:
+            raise ValueError("开始日期不能晚于结束日期")
+
     def enqueue(
         self,
         user_id: str,
@@ -320,9 +340,7 @@ class SyncEngine:
         priority: int = 100,
     ) -> list[str]:
         targets = data_types or list(DATA_TYPES)
-        unknown = [t for t in targets if t not in DATA_TYPES]
-        if unknown:
-            raise ValueError(f"unknown data type(s): {', '.join(unknown)}")
+        self.validate_request(targets, mode, start_date, end_date)
         return [
             self.db.create_job(
                 user_id,

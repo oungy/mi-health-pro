@@ -135,11 +135,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if assets.is_dir():
             app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
+        # The logo is the only public file outside Vite's assets directory.
+        # Client-side routes always render the same entry point.
+        logo = Path(dist) / "logo.png"
+        if logo.is_file():
+            @app.get("/logo.png", include_in_schema=False)
+            def app_logo():
+                return FileResponse(logo)
+
         @app.get("/{full_path:path}", include_in_schema=False)
         def spa(full_path: str):
-            candidate = Path(dist) / full_path
-            if full_path and candidate.is_file():
-                return FileResponse(candidate)
             return FileResponse(Path(dist) / "index.html")
 
     return app

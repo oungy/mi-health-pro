@@ -151,7 +151,10 @@ def calendar(
     query: QueryService = Depends(get_query),
     _: Any = Depends(current_principal),
 ) -> dict:
-    return query.calendar(month)
+    try:
+        return query.calendar(month)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="month must be a valid YYYY-MM") from exc
 
 
 @router.get("/trends")

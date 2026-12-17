@@ -50,6 +50,22 @@ def test_liveness(client):
     assert response.json() == {"status": "ok"}
 
 
+def test_web_serves_assets_and_only_the_app_entry_for_client_routes(settings, tmp_path):
+    dist = tmp_path / "web"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("app entry", encoding="utf-8")
+    (dist / "logo.png").write_bytes(b"logo")
+    (dist / "assets" / "app.js").write_bytes(b"bundle")
+    (dist / "sync").write_bytes(b"unrelated file")
+    with TestClient(create_app(replace(settings, frontend_dist=dist))) as web:
+        assert web.get("/").text == "app entry"
+        assert web.get("/sync").text == "app entry"
+        assert web.get("/settings").text == "app entry"
+        assert web.get("/logo.png").content == b"logo"
+        assert web.get("/assets/app.js").content == b"bundle"
+        assert web.get("/api/health").json() == {"status": "ok"}
+
+
 def test_status_without_account(client):
     payload = client.get("/api/status").json()
     assert payload["status"] == "ok"
@@ -173,6 +189,22 @@ def test_heart_rate_limit_only_applies_to_chart_samples(
 def test_bad_date_rejected(client):
     response = client.get("/api/daily?start=2026-13-01")
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("month", ["2026-13", "2026-00", "0000-01"])
+def test_invalid_calendar_month_rejected(client, month):
+    assert client.get("/api/calendar", params={"month": month}).status_code == 422
+
+
+@pytest.mark.parametrize("dates", [
+    {"start_date": "2026-02-30"},
+    {"end_date": "20260101"},
+    {"start_date": "2026-01-03", "end_date": "2026-01-01"},
+])
+def test_invalid_sync_dates_are_rejected_before_queueing(client, auth, db, dates):
+    auth.save_credentials("u1", "fixture")
+    assert client.post("/api/sync", json=dates).status_code == 422
+    assert db.list_jobs() == []
 
 
 def test_sync_requires_account(client):

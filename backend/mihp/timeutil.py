@@ -8,6 +8,7 @@ workouts and midnight-adjacent samples.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -66,5 +67,5 @@ def shift_days(value: str, days: int) -> str:
 def month_bounds(month: str) -> tuple[str, str]:
     """`2026-12` -> (`2026-12-01`, `2026-12-31`)."""
     first = date.fromisoformat(f"{month}-01")
-    nxt = date(first.year + 1, 1, 1) if first.month == 12 else date(first.year, first.month + 1, 1)
-    return first.isoformat(), (nxt - timedelta(days=1)).isoformat()
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    return first.isoformat(), last.isoformat()
