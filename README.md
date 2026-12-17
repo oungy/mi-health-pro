@@ -1,87 +1,165 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="" width="80" height="80" />
+  <img src="docs/images/logo.png" width="84" height="84" alt="" />
 </p>
 
 <h1 align="center">Mi Health Pro</h1>
 
-<p align="center">在电脑上看小米手环和手表的健康记录，按天回顾睡眠、活动和运动趋势。</p>
-
 <p align="center">
-  <a href="#下载安装"><b>下载 Windows 版</b></a> ·
-  <a href="#首次登录">首次登录</a> ·
-  <a href="#常见问题">同步排障</a> ·
-  <a href="#保留和迁移旧数据">备份与换机</a> ·
-  <a href="#开发与贡献">开发与贡献</a>
+  <strong>让 AI Agent 通过 MCP 直接查询你的小米运动健康数据</strong>
 </p>
 
-**适合已经在手机上使用「小米运动健康」中国区账号的人。** 手环或手表仍由手机管理。手机把记录同步到小米云端后，Mi Health Pro 将可用的记录下载到本机。电脑无需蓝牙配对，登录和更新记录需要联网。
+<p align="center">
+  <a href="#下载安装">Windows 下载</a> ·
+  <a href="#mcp-接入">MCP 接入</a> ·
+  <a href="#工具列表">工具列表</a> ·
+  <a href="docs/DEPLOY.md">自托管</a> ·
+  <a href="https://github.com/oungy/mi-health-pro/releases/latest">版本说明</a>
+</p>
 
-这是基于 [RYAN-1201/mi-health-pro](https://github.com/RYAN-1201/mi-health-pro) 的社区分支，增加了 Windows 桌面版。项目与小米公司无隶属关系。非公开接口可能变化，实际能看到的指标取决于设备、手机设置和云端记录。健康数据仅供日常参考。
+> “对比最近两个完整周的平均睡眠时长和日均步数。哪些日期缺少记录？算平均值时把这些日期排除。”
+
+Mi Health Pro 从**小米运动健康中国区**直接同步记录到本地 SQLite。你可以在电脑上浏览趋势，也可以让 Codex、Claude Code 等 Agent 通过内置的 MCP 服务查询同一份数据。无需手动导出文件，也无需经过 Apple 健康、Health Connect 或第三方 MCP 中转服务。
+
+数据同步与 MCP 工具由 [RYAN-1201 和原项目贡献者](https://github.com/RYAN-1201/mi-health-pro) 开发。本社区分支将这些能力带到 Windows 桌面端，提供安装程序、免安装版和旧数据迁移。
 
 ## 下载安装
 
-**Windows 64 位（x64）** 用户任选一个文件即可。两种版本都包含运行组件，无需安装 Python、Node.js 或 Docker。
+**Windows x64 · v0.3.0**　[下载安装程序](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/Mi-Health-Pro-0.3.0-windows-x64.exe)　·　[下载免安装版（Portable）](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/Mi-Health-Pro-0.3.0-portable.zip)　·　[更新说明与 SHA-256](https://github.com/oungy/mi-health-pro/releases/tag/v0.3.0)
 
-| 我想要 | 下载 v0.2.1 | 怎么打开 |
-| --- | --- | --- |
-| 经常使用，从开始菜单启动 | **[安装版 EXE](https://github.com/oungy/mi-health-pro/releases/download/v0.2.1/Mi-Health-Pro-0.2.1-windows-x64.exe)** | 双击安装包，按提示完成安装。 |
-| 先试用，免安装 | **[绿色版 ZIP](https://github.com/oungy/mi-health-pro/releases/download/v0.2.1/Mi-Health-Pro-0.2.1-portable.zip)** | 右键选择「全部解压」，再运行文件夹里的 `Mi Health Pro.exe`。 |
+- **安装程序**　按向导完成安装，以后从开始菜单启动。
+- **免安装版**　完整解压下载的压缩包，运行文件夹里的 `Mi Health Pro.exe`。
 
-请从[本分支的发行页](https://github.com/oungy/mi-health-pro/releases/latest)下载。安装包未签名，Windows 可能提示「未知发布者」。发行说明里有文件名和 SHA-256 校验值。**绿色版也会在电脑上保存数据**，删除解压目录后记录仍会保留。
+两个版本都内置 MCP，不需要另装 Python、Node.js 或 Docker。它们共用当前 Windows 用户的数据目录，免安装版也会在电脑上保留数据。发行包未签名，Windows 可能显示「未知发布者」。升级前请先[备份数据](#备份与迁移)。
 
-> **从 v0.2.0 升级**　先完全退出应用并[备份数据目录](#保留和迁移旧数据)，再安装新版或将 ZIP 解压到新文件夹。已有记录会继续保留。[查看 v0.2.1 更新说明](https://github.com/oungy/mi-health-pro/releases/tag/v0.2.1)
+**macOS、Linux 或常驻服务器**可使用 [Docker Compose 部署](docs/DEPLOY.md)。浏览器和 MCP 客户端共用这套服务，关闭浏览器后仍可继续同步。
 
-macOS、Linux 和家庭服务器用户可以使用[浏览器和 Docker 部署指南](docs/DEPLOY.md)。本仓库提供的桌面安装包仅适用于 Windows x64。
+### 首次登录
 
-## 首次登录
+1. 在手机上打开「小米运动健康」，确认手环或手表的记录已同步到小米云端。电脑无需蓝牙配对。
+2. 在 Mi Health Pro 中选择 **设置 → 扫码登录**。使用小米手机 **设置 → 小米账号** 右上角的扫一扫，或用米家、小米商城扫码，并在手机上确认账号。
+3. 保持应用运行，在 **同步** 页查看进度。首次默认回填最近 90 天的可用记录。回到 **摘要** 查看当天数据，或在 **日历** 中选择历史日期。
 
-1. **先看手机。** 打开「小米运动健康」，确认手环或手表已连接，今天的记录已经同步。
-2. **再打开电脑端。** 在摘要页点 **开始连接**，或到 **设置 → 扫码登录**。
-3. **确认小米账号。** 按二维码下方的提示操作。可用小米手机 **设置 → 小米账号** 右上角的扫一扫，或使用米家、小米商城扫码。在手机上核对账号并确认登录。
-4. **等第一批记录出现。** 默认会拉取最近 90 天的可用记录。打开 **同步** 查看任务，待「最近一次成功」出现时间，再回到 **摘要** 或 **日历** 查看。首次同步请保持应用运行。
+## MCP 接入
 
-手机提示「不支持该二维码」时，请换用上面的小米账号扫码入口。「小米运动健康」里的扫一扫用于绑定设备。二维码过期后，关闭登录框再打开即可。
+MCP（Model Context Protocol）让 Agent 按需调用工具。比如，回答上面的两周对比问题时，Agent 可以先检查数据是否已同步，再按天读取睡眠和步数。只想查看图表时，可以保持 MCP 关闭。
 
-![摘要页示例，展示活动圆环、七天步数、心率、睡眠、血氧和压力](docs/images/overview-demo.png)
+### 1. 开启服务并创建密钥
 
-*上图使用模拟数据。* [心率页](docs/images/heart.png) · [睡眠页](docs/images/sleep.png) · [运动记录](docs/images/workouts.png) · [60 秒演示](docs/promo/mi-health-pro-promo-1080p.mp4)
+**Windows 桌面端**　打开 **设置 → MCP 接入**，开启服务，给每个 Agent 单独创建一枚密钥。默认只读。只有需要 Agent 主动发起同步时，才勾选「允许触发同步」。完整密钥只显示一次。
 
-## 日常使用
+- 默认地址为 `http://127.0.0.1:18765/mcp`，传输方式为 **Streamable HTTP**。如果更换端口，请使用设置页显示的地址。
+- 服务仅接受本机连接。退出应用会停止服务，下次启动会恢复开关状态。关闭开关保留密钥，选择 **撤销** 则使对应密钥失效。
 
-| 想做什么 | 在哪里操作 |
+<details>
+<summary>查看桌面端 MCP 设置</summary>
+
+![MCP 接入设置，含服务开关、端口、权限及客户端配置示例](docs/images/desktop-mcp.png)
+
+</details>
+
+**自托管服务**　默认地址为 `http://127.0.0.1:8000/mcp`。建议在 `.env` 中设置 `MIHP_REQUIRE_AUTH=1` 并重启服务，再到网页 **设置 → API Key** 创建密钥。网页创建的密钥包含读取和同步权限。跨设备访问请参考[反向代理与 OAuth 配置](docs/DEPLOY.md#3-反向代理)。
+
+### 2. 配置客户端
+
+以下示例使用 Windows 桌面端的默认地址。使用 Codex 或 Claude Code 时，先按照 [Windows 密钥设置指南](docs/DEVELOPMENT.md#windows-客户端密钥)，将刚创建的密钥保存到启动客户端的环境变量 `MIHP_API_KEY` 中。
+
+如果客户端支持导入配置，可以在创建密钥时选择 **通用 JSON**。复制的配置包含完整密钥，请只粘贴到可信客户端的私有设置中。
+
+<details>
+<summary><strong>Codex</strong> · config.toml</summary>
+
+将以下内容加入用户配置文件 `~/.codex/config.toml`，然后重新启动客户端。在 Codex CLI 中可用 `codex mcp get mi-health-pro` 检查配置是否已载入。[Codex MCP 配置参考](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+
+```toml
+[mcp_servers.mi-health-pro]
+url = "http://127.0.0.1:18765/mcp"
+bearer_token_env_var = "MIHP_API_KEY"
+```
+
+</details>
+
+<details>
+<summary><strong>Claude Code</strong> · .mcp.json</summary>
+
+在可信项目的 `.mcp.json` 中加入以下服务。如果已有 `mcpServers`，只合并其中的 `mi-health-pro` 一项。首次打开项目时，核对地址后允许连接。在项目目录运行 `claude mcp get mi-health-pro` 可查看连接状态。[Claude Code MCP 配置参考](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcp-json)
+
+```json
+{
+  "mcpServers": {
+    "mi-health-pro": {
+      "type": "http",
+      "url": "http://127.0.0.1:18765/mcp",
+      "headers": { "X-API-Key": "${MIHP_API_KEY}" }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>其他 MCP 客户端</strong> · 手动填写连接信息</summary>
+
+选择 Streamable HTTP，填写服务地址。在客户端的请求头设置中添加 `X-API-Key`，值为创建的密钥。也可以使用 `Authorization: Bearer <密钥>`。两种方式任选一种。仅支持云端连接的客户端无法直接访问电脑上的 `127.0.0.1`。
+
+</details>
+
+### 3. 验证连接
+
+在 Agent 中发送下面的问题。即使首次同步尚未完成，也能用它检查连接。
+
+> 请调用 mi-health-pro 的 `sync_status` 和 `data_coverage`，告诉我最近一次成功同步的时间，以及本地步数和睡眠记录各自的起止日期。
+
+如果可以列出工具但没有记录，先检查桌面端的登录状态与同步进度。更多排查方法见[常见问题](#常见问题)。
+
+## 工具列表
+
+| 可以向 Agent 提的问题 | MCP 工具 |
 | --- | --- |
-| 看昨天睡了多久、上周走了几步 | **摘要** 显示夜间睡眠和最近七天的步数。**睡眠** 可以查看睡眠阶段。 |
-| 找到某天的运动 | **日历 → 选择日期 → 查看详情**。也可以到 **运动** 浏览记录。 |
-| 看较长时间的变化 | 在 **心率、血氧、压力** 页面切换 **7 天 / 30 天**。窗口较窄时，在底部 **更多** 找到其余页面。 |
-| 更新今天的数据 | 先同步手机，再点 **立即同步**。出现「已排队」后，到 **同步** 查看进度。 |
-| 调整频率或暂时停用 | 打开 **设置 → 自动同步**。关闭自动同步后仍可手动更新。桌面版关闭窗口后停止后台同步，下次打开再继续。 |
+| 今天走了多少步，活动消耗是多少？ | `health_overview` · `daily_steps` |
+| 过去一周每天的睡眠时长和静息心率如何？ | `sleep` · `heart_rate` |
+| 最近 30 天的血氧日均值和压力分布怎样？ | `spo2` · `stress` |
+| 上个月累计运动多久，体重有何变化？ | `workouts` · `body_measurements` |
+| 按周汇总最近三个月的步数和运动时长。 | `trends` |
+| 数据覆盖哪些日期，最后一次同步是什么时候？ | `data_coverage` · `sync_status` |
+| 重新同步今天的活动记录，并检查任务是否完成。 | `trigger_sync` · `sync_status` |
+
+`trigger_sync` 需要同步权限，提交任务后立即返回。健康数据来自最近一次同步，测量时间可能更早。建议在做趋势分析时，先确认最新记录时间和缺失日期。
+
+## 界面预览
+
+![使用模拟数据展示活动圆环、七天步数、心率、睡眠、血氧与压力](docs/images/overview-demo.png)
+
+摘要示例使用模拟数据。更多界面可查看[心率](docs/images/heart.png)、[睡眠](docs/images/sleep.png)、[运动记录](docs/images/workouts.png)和[视频演示](docs/promo/mi-health-pro-promo-1080p.mp4)。
 
 ## 常见问题
 
-| 遇到的情况 | 可以怎么做 |
-| --- | --- |
-| 手机上有数据，电脑上没有 | 确认两端使用同一账号，先让手机完成上传，再点 **立即同步**。查看 **同步** 页对应指标的记录数和最近成功时间。单个任务成功并不保证每项指标都有新记录。 |
-| 任务一直显示「等待」或「失败」 | 保持应用运行并检查网络。先看对应任务的提示，再点 **重试**。若显示「需要登录」，到 **设置 → 重新扫码**。自托管用户还要检查 [worker 是否运行](docs/DEPLOY.md#7-故障排查)。 |
-| 今天有记录，较早的日期有缺口 | 打开 **同步 → 回填历史**，先核对天数再点 **开始回填**。回填会重新查询整段时间，耗时较长。如果仍在使用 v0.2.0，请先升级。 |
-| 某个指标一直显示「—」 | 先核对设备支持的功能和手机上的监测开关。新版摘要用「—」表示缺少相应记录。**数据诊断** 可查看本地是否收到了原始记录。 |
-| 出现「启动失败」 | 查看窗口中的原因。绿色版要完整解压并保留同目录下的文件，再点 **重试**。 |
+**手机提示二维码不受支持。** 「小米运动健康」内的扫一扫用于绑定设备。请换用[小米账号扫码入口](#首次登录)，二维码过期后重新打开登录窗口。
 
-## 保留和迁移旧数据
+**手机有数据，电脑上没有。** 确认两端账号一致，先在手机完成同步，再在电脑上选择 **立即同步**。任务入队后到 **同步** 页查看结果。个别日期缺失时可用 **回填历史**，先确认天数。单项指标长期为空时，检查设备监测开关和 **数据诊断**。
 
-安装版和绿色版共用当前 Windows 用户的数据目录。点击 **应用 → 打开数据目录** 可以找到它，默认位置为 `%LOCALAPPDATA%\MiHealthPro\data`。
+**找不到 MCP 开关，或客户端连不上。** 桌面端需要 v0.3.0 或更高版本。确认应用正在运行，设置页显示「运行中」，客户端地址与设置页一致。端口被占用时可换一个端口并重试。容器或远程主机中的 `127.0.0.1` 指向它们自身。
 
-- **升级或换电脑前**，先完全退出应用，复制整个数据目录到妥善保管的位置。尤其要保留 `mihp.db`、配套的 `master.key` 和可能存在的 `mihp.db-wal`。
-- **同一台电脑升级**，备份后安装新版，或把绿色版解压到新文件夹再启动。应用会继续读取原来的数据目录。
-- **恢复备份或迁入旧版数据**，选 **应用 → 导入旧数据…**，选择备份文件夹。导入会**替换当前桌面数据**，两份记录不会合并。应用会先备份原数据。[查看迁移与恢复步骤](docs/UPGRADING.md#桌面版备份与恢复)
+**客户端提示 401，或可以查询但不能同步。** 重新扫码绑定或导入旧数据后，请创建新密钥并更新客户端配置。需要主动同步时，请确认密钥具有同步权限。单纯读取已同步记录只需只读密钥。
 
-**隐私提醒**　登录凭据经过加密，健康记录和原始数据保存在本地数据库中，数据库没有整体加密。退出小米账号会移除登录凭据，历史记录和已有备份仍会保留。重新绑定同一账号后可继续查看。请勿公开数据库、密钥、登录二维码、诊断原文或含账号和健康信息的截图。
+## 备份与迁移
+
+在 **应用 → 打开数据目录** 查看位置，默认为 `%LOCALAPPDATA%\MiHealthPro\data`。升级或换机前先完全退出应用，再复制整个目录，保留数据库、`master.key` 和配套文件。
+
+同机升级可直接安装新版或把免安装版解压到新文件夹。换机时使用 **应用 → 导入旧数据…**。导入前会备份原数据，随后整份替换当前数据。导入完成后请重新开启 MCP 并创建密钥。[备份与恢复指南](docs/UPGRADING.md#桌面版备份与恢复)
+
+## 数据与隐私
+
+- **同步**　应用直接访问小米云端的非公开接口。扫码和更新数据需要联网，实际可用的指标取决于设备和手机设置。
+- **存储**　小米登录凭据经过加密，健康记录与原始数据保存在本地数据库，数据库未整体加密。退出账号后历史记录仍然保留。
+- **Agent**　MCP 在本机提供查询接口。使用云端模型时，客户端可能将工具返回的健康数据发送给模型服务商。请只授权可信客户端，不要公开密钥、数据库或登录二维码。
+
+本项目与小米公司无隶属关系，健康记录仅供日常参考。
 
 ## 开发与贡献
 
-感谢 [RYAN-1201 和原项目贡献者](https://github.com/RYAN-1201/mi-health-pro/graphs/contributors) 提供小米云端同步、网页和 MCP 等基础功能。这个分支提供 Windows 桌面封装、旧数据导入和同步体验改进。两个仓库的版本和发行包各自维护。
+[源码运行与 API 参考](docs/DEVELOPMENT.md) · [架构设计](docs/ARCHITECTURE.md) · [部署指南](docs/DEPLOY.md) · [版本迁移](docs/UPGRADING.md) · [接口调研](docs/RESEARCH.md)
 
-- **反馈问题**时，请说明应用版本、系统、设备型号、复现步骤、预期结果和实际表现。可以在[本分支发起改进 PR](https://github.com/oungy/mi-health-pro/pulls)。涉及原项目的通用问题，请先查阅[上游现有问题](https://github.com/RYAN-1201/mi-health-pro/issues)。
-- **参与开发**可从[源码运行、测试与 API / MCP 接入](docs/DEVELOPMENT.md)开始。向上游贡献时，建议基于其当前主分支单独提交通用修复和回归测试，将 Windows 打包改动留在独立 PR 中。
-- **技术文档**包括[架构与数据流](docs/ARCHITECTURE.md)、[部署与备份](docs/DEPLOY.md)、[升级说明](docs/UPGRADING.md)和[接口调研](docs/RESEARCH.md)。
+欢迎通过 [Pull Request](https://github.com/oungy/mi-health-pro/pulls) 改进本分支。反馈问题时请注明应用版本、运行环境和复现步骤，并隐去账号及健康信息。通用问题可先查看[原项目的 Issues](https://github.com/RYAN-1201/mi-health-pro/issues)。
 
-本项目采用 [MIT 许可证](LICENSE)。第三方项目与依赖见[第三方说明](THIRD_PARTY_NOTICES.md)。
+[MIT 许可证](LICENSE) · [第三方项目与依赖](THIRD_PARTY_NOTICES.md)

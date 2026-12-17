@@ -5,7 +5,9 @@
 ```mermaid
 flowchart LR
     UI["浏览器或 Windows 桌面窗口"] -->|REST| API["FastAPI"]
-    Client["MCP 客户端"] -->|Streamable HTTP| API
+    Client["MCP 客户端"] -->|Streamable HTTP| MCP["MCP 服务"]
+    MCP -->|健康查询| Query
+    MCP -->|提交同步任务| DB
     API -->|健康查询| Query["QueryService"]
     Query -->|读取| DB[("SQLite")]
     API <-->|设置、账号与任务| DB
@@ -191,6 +193,16 @@ REST 与 MCP 的健康查询使用同一个 `QueryService`，下面是响应结�
 ---
 
 ## 7. MCP
+
+桌面端和自托管服务在 `mcp_server.py` 中注册相同的 12 个工具，复用 `QueryService` 和同步队列。
+
+### Windows 桌面端
+
+Electron 窗口的私有 API 仍使用动态端口和本次运行专用的令牌。开启 MCP 后，API 进程额外在 `127.0.0.1:18765` 监听，端口可配置。独立监听器仅处理 `/mcp`，校验 Host、Origin、桌面密钥及登录绑定。每次工具调用都独立验证授权，避免共享长连接会话中的权限。
+
+桌面端只保存密钥的哈希、前缀、名称、授权范围和关联信息。授权绑定到本次扫码登录，凭据正常续期仍可使用。重新绑定账号后旧密钥失效。导入旧数据时移除导入副本中的桌面 MCP 设置。端口冲突仅影响 MCP，桌面窗口仍可用于修改端口或关闭服务。
+
+### 自托管服务
 
 - 传输：**Streamable HTTP**，挂载在 `/mcp`。
 - 工具：`health_overview`、`daily_steps`、`heart_rate`、`sleep`、`spo2`、`stress`、`workouts`、`body_measurements`、`trends`、`sync_status`、`trigger_sync`、`data_coverage`。

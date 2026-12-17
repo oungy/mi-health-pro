@@ -1,6 +1,6 @@
 # 从源码运行与接口参考
 
-使用 Windows 安装包和绿色版请先阅读[桌面版使用指南](../README.md)。Docker Compose、反向代理、备份和故障排查见[部署指南](DEPLOY.md)。
+Windows 安装程序和免安装版均内置 MCP，使用方法见[桌面版指南](../README.md#mcp-接入)。Docker Compose、反向代理、备份和故障排查见[部署指南](DEPLOY.md)。
 
 ## 从源码运行
 
@@ -57,7 +57,7 @@ $env:MIHP_FRONTEND_DIST = "frontend/dist"
 MIHP_FRONTEND_DIST=frontend/dist .venv/bin/python -m uvicorn mihp.main:app
 ```
 
-## 构建 Windows x64 安装包与绿色版
+## 构建 Windows x64 安装程序与免安装版
 
 构建机使用 Windows x64、Python 3.12 和 64 位 Node.js 22.12 或以上。从仓库根目录运行以下命令。
 
@@ -98,21 +98,44 @@ npm.cmd run build:win --prefix desktop
 
 ## MCP 接入
 
-使用浏览器或 Docker 部署连接外部 MCP 客户端。MCP 挂在 `http://<host>:8000/mcp`，使用 Streamable HTTP。
+客户端使用 Streamable HTTP。桌面版和自托管版共用工具实现，各自管理数据库与授权，密钥不可互换。
+
+| 服务 | 默认地址 | 授权与生命周期 |
+| --- | --- | --- |
+| Windows 桌面端 v0.3.0 起 | `http://127.0.0.1:18765/mcp` | 在「设置 → MCP 接入」启用，仅供本机使用。每次请求都要携带桌面端密钥，退出应用即停。 |
+| Docker 或源码部署 | `http://127.0.0.1:8000/mcp` | 由 API 进程提供。启用 `MIHP_REQUIRE_AUTH=1` 后使用网页创建的 API Key 或 OAuth 令牌。 |
+
+### Windows 客户端密钥
+
+在设置页为每个 Agent 创建独立密钥。下面的 PowerShell 命令会提示输入密钥，并将其设置为当前终端会话的环境变量。输入时不会回显密钥。在同一终端中启动 `codex` 或 `claude`，并使用[对应的配置示例](../README.md#mcp-接入)。
+
+```powershell
+$secret = Read-Host 'Mi Health Pro MCP 密钥' -AsSecureString
+$env:MIHP_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
+$secret.Dispose()
+```
+
+该变量只对当前终端及从它启动的子进程生效。关闭终端后再次使用时需重新设置。图形客户端请使用其私有密钥设置或配置启动环境。密钥只在创建时完整显示一次，如果丢失，请先撤销旧密钥再创建新密钥。
+
+桌面端每个密钥默认只有读取权限。创建时可以额外允许触发同步。切换账号、重新扫码绑定或导入数据库后，需重新授权。更换端口时先关闭服务，修改端口再开启，同时更新客户端的地址。
+
+### HTTP 请求头
+
+支持 `X-API-Key` 或 `Authorization: Bearer <密钥>`。下面以自托管服务为例，将占位符替换为对应服务的密钥，仅保存在客户端私有配置中。
 
 ```json
 {
   "mcpServers": {
     "mi-health-pro": {
       "type": "http",
-      "url": "http://localhost:8000/mcp",
+      "url": "http://127.0.0.1:8000/mcp",
       "headers": { "X-API-Key": "<在设置页创建>" }
     }
   }
 }
 ```
 
-工具：
+### 工具与返回值
 
 `health_overview` · `daily_steps` · `heart_rate` · `sleep` · `spo2` · `stress` ·
 `workouts` · `body_measurements` · `trends` · `sync_status` · `trigger_sync` · `data_coverage`
@@ -122,7 +145,7 @@ npm.cmd run build:win --prefix desktop
 
 ### 只支持 OAuth 的客户端
 
-无法填写自定义 Header 的 MCP 客户端可以使用 OAuth 授权。服务端支持 PKCE 与动态客户端注册。
+只有自托管部署提供 OAuth，支持 PKCE 与动态客户端注册。桌面端使用独立的本地密钥，未开放 OAuth 端点。
 
 | 端点 | 作用 |
 | --- | --- |
