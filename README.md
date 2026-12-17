@@ -22,14 +22,14 @@
 
 **Windows 64 位（x64）** 用户任选一个文件即可。两种版本都包含运行组件，无需安装 Python、Node.js 或 Docker。
 
-| 我想要 | 下载 v0.2.0 | 怎么打开 |
+| 我想要 | 下载 v0.2.1 | 怎么打开 |
 | --- | --- | --- |
-| 经常使用，从开始菜单启动 | **[安装版 EXE](https://github.com/oungy/mi-health-pro/releases/download/v0.2.0/Mi-Health-Pro-0.2.0-windows-x64.exe)** | 双击安装包，按提示完成安装。 |
-| 先试用，免安装 | **[绿色版 ZIP](https://github.com/oungy/mi-health-pro/releases/download/v0.2.0/Mi-Health-Pro-0.2.0-portable.zip)** | 右键选择「全部解压」，再运行文件夹里的 `Mi Health Pro.exe`。 |
+| 经常使用，从开始菜单启动 | **[安装版 EXE](https://github.com/oungy/mi-health-pro/releases/download/v0.2.1/Mi-Health-Pro-0.2.1-windows-x64.exe)** | 双击安装包，按提示完成安装。 |
+| 先试用，免安装 | **[绿色版 ZIP](https://github.com/oungy/mi-health-pro/releases/download/v0.2.1/Mi-Health-Pro-0.2.1-portable.zip)** | 右键选择「全部解压」，再运行文件夹里的 `Mi Health Pro.exe`。 |
 
 请从[本分支的发行页](https://github.com/oungy/mi-health-pro/releases/latest)下载。安装包未签名，Windows 可能提示「未知发布者」。发行说明里有文件名和 SHA-256 校验值。**绿色版也会在电脑上保存数据**，删除解压目录后记录仍会保留。
 
-> 本页下载的是公开版 v0.2.0。当前源码 v0.2.1 改进了历史回填、同步提示和统计查询，下面的截图与部分提示来自新版。[查看版本差异](docs/UPGRADING.md#版本变化)
+> **从 v0.2.0 升级**　先完全退出应用并[备份数据目录](#保留和迁移旧数据)，再安装新版或将 ZIP 解压到新文件夹。已有记录会继续保留。[查看 v0.2.1 更新说明](https://github.com/oungy/mi-health-pro/releases/tag/v0.2.1)
 
 macOS、Linux 和家庭服务器用户可以使用[浏览器和 Docker 部署指南](docs/DEPLOY.md)。本仓库提供的桌面安装包仅适用于 Windows x64。
 
@@ -62,7 +62,7 @@ macOS、Linux 和家庭服务器用户可以使用[浏览器和 Docker 部署指
 | --- | --- |
 | 手机上有数据，电脑上没有 | 确认两端使用同一账号，先让手机完成上传，再点 **立即同步**。查看 **同步** 页对应指标的记录数和最近成功时间。单个任务成功并不保证每项指标都有新记录。 |
 | 任务一直显示「等待」或「失败」 | 保持应用运行并检查网络。先看对应任务的提示，再点 **重试**。若显示「需要登录」，到 **设置 → 重新扫码**。自托管用户还要检查 [worker 是否运行](docs/DEPLOY.md#7-故障排查)。 |
-| 今天有记录，较早的日期有缺口 | v0.2.1 可用 **同步 → 回填历史**，先核对天数再点 **开始回填**。回填会重新查询整段时间，耗时较长。v0.2.0 在已有记录时可能只更新近期数据。 |
+| 今天有记录，较早的日期有缺口 | 打开 **同步 → 回填历史**，先核对天数再点 **开始回填**。回填会重新查询整段时间，耗时较长。如果仍在使用 v0.2.0，请先升级。 |
 | 某个指标一直显示「—」 | 先核对设备支持的功能和手机上的监测开关。新版摘要用「—」表示缺少相应记录。**数据诊断** 可查看本地是否收到了原始记录。 |
 | 出现「启动失败」 | 查看窗口中的原因。绿色版要完整解压并保留同目录下的文件，再点 **重试**。 |
 
