@@ -9,6 +9,7 @@ import { Card, Badge, Button, CopyButton, DefinitionRow, Empty, Modal, Spinner }
 import { PageHeader } from "../components/AppShell";
 import { relativeTime } from "../lib/format";
 import { IconKey, IconPlus, IconQr, IconTrash } from "../components/Icons";
+import DesktopMcp from "../components/DesktopMcp";
 
 const INTERVALS = [
   { value: 5, label: "5 分钟（近实时）" },
@@ -69,7 +70,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="设置" subtitle={desktop ? "账号、同步与桌面数据" : "账号、同步、MCP 与访问控制"} />
+      <PageHeader title="设置" subtitle={desktop ? "账号、同步、MCP 与桌面数据" : "账号、同步、MCP 与访问控制"} />
 
       {notice ? (
         <Card className="rise mt-5 py-3">
@@ -174,6 +175,8 @@ export default function SettingsPage() {
         </Card>
       </div>
 
+      {desktop && <DesktopMcp key={status?.account.binding_id ?? "offline"} signedIn={!!status?.account.configured} />}
+
       {desktop ? (
         <div className="mt-4">
           <Card className="rise">
@@ -193,7 +196,7 @@ export default function SettingsPage() {
             <Badge tone="info">Streamable HTTP</Badge>
           </div>
           <p className="faint mt-1 text-[12px]">
-            把下面的配置加入 Claude 的 MCP 配置即可查询真实健康数据。MCP 与网页共用同一查询层。
+            支持 Streamable HTTP 的 Agent 可直接查询本服务已同步的健康记录。启用鉴权后，请将示例中的占位符换成下方创建的密钥。
           </p>
           <div className="card-soft mt-3 p-3">
             <div className="flex items-center justify-between gap-3">

@@ -251,6 +251,16 @@ export type ApiKeyRecord = {
   last_used_at: string | null;
 };
 
+export type DesktopKey = { id: string; name: string; prefix: string; sync: boolean };
+export type DesktopMcpStatus = {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  error: string | null;
+  keys: DesktopKey[];
+};
+
 export type SettingsPayload = {
   sync_interval_minutes: number;
   min_interval_minutes: number;
@@ -302,6 +312,15 @@ export const api = {
   trends: (metric: string, start?: string, end?: string, granularity = "day") =>
     request<TrendPayload>(`/trends${query({ metric, start, end, granularity })}`),
   settings: () => request<SettingsPayload>("/settings"),
+  desktopMcp: () => request<DesktopMcpStatus>("/desktop-mcp"),
+  configureMcp: (enabled: boolean, port: number) =>
+    request<DesktopMcpStatus>("/desktop-mcp", { method: "PUT", body: JSON.stringify({ enabled, port }) }),
+  createMcpKey: (name: string, sync: boolean) =>
+    request<{ id: string; key: string }>("/desktop-mcp/keys", {
+      method: "POST", body: JSON.stringify({ name, sync }),
+    }),
+  revokeMcpKey: (id: string) =>
+    request<DesktopMcpStatus>(`/desktop-mcp/keys/${id}`, { method: "DELETE" }),
   saveSettings: (body: { sync_interval_minutes?: number; auto_sync_enabled?: boolean }) =>
     request<SettingsPayload>("/settings", { method: "PUT", body: JSON.stringify(body) }),
   keys: () => request<{ keys: ApiKeyRecord[] }>("/keys"),
