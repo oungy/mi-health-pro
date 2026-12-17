@@ -69,7 +69,9 @@ npm.cmd ci --prefix desktop
 npm.cmd run build:win --prefix desktop
 ```
 
-两个文件生成在 `dist/desktop/`。构建使用 Electron、NSIS 和 PyInstaller，首次构建会下载对应的构建依赖。当前本地构建产物未签名，Windows 可能显示未知发布者提示。
+构建会在 `dist/desktop/` 生成安装程序 `mi-health-pro-windows-x64.exe` 和免安装版 `mi-health-pro-portable.zip`。文件名不含版本号，GitHub Releases 使用标签区分版本。发布时保留原文件名，附件的显示名称留空。
+
+构建使用 Electron、NSIS 和 PyInstaller，首次构建会下载对应的构建依赖。当前本地构建产物未签名，Windows 可能显示未知发布者提示。
 
 ## 同步机制
 

@@ -24,7 +24,7 @@ Mi Health Pro 从**小米运动健康中国区**直接同步记录到本地 SQLi
 
 ## 下载安装
 
-**Windows x64 · v0.3.0**　[下载安装程序](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/Mi-Health-Pro-0.3.0-windows-x64.exe)　·　[下载免安装版（Portable）](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/Mi-Health-Pro-0.3.0-portable.zip)　·　[更新说明与 SHA-256](https://github.com/oungy/mi-health-pro/releases/tag/v0.3.0)
+**Windows x64 · v0.3.0**　[下载安装程序](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/mi-health-pro-windows-x64.exe)　·　[下载免安装版（Portable）](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/mi-health-pro-portable.zip)　·　[更新说明与 SHA-256](https://github.com/oungy/mi-health-pro/releases/tag/v0.3.0)
 
 - **安装程序**　按向导完成安装，以后从开始菜单启动。
 - **免安装版**　完整解压下载的压缩包，运行文件夹里的 `Mi Health Pro.exe`。
