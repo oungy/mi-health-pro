@@ -37,6 +37,8 @@ QR_URL_PATH = "/longPolling/loginUrl"
 HEALTH_SID = "miothealth"
 HEALTH_STS_CALLBACK = "https://sts-hlth.io.mi.com/healthapp/sts"
 ALLOWED_SUFFIXES = ("xiaomi.com", "io.mi.com")
+# Fallback when Xiaomi omits qrTips. The Mi Fitness app only scans device-pairing codes.
+QR_SCAN_HINT = "用小米手机「设置 → 小米账号」右上角扫一扫，或用米家 / 小米商城 App 扫码"
 
 
 class MiAuthenticationError(RuntimeError):
@@ -306,6 +308,8 @@ class AuthManager:
             "login_url": str(login_url),
             "lp": str(lp),
             "expires_in": int(payload.get("timeout") or 300),
+            # Xiaomi's own scan instructions; the Mi Fitness app cannot scan account QR codes.
+            "tips": str(payload.get("qrTips") or "").strip() or None,
         }
 
     async def poll_qr(self, lp: str) -> dict:

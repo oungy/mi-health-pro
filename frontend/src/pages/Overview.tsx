@@ -86,7 +86,7 @@ export default function OverviewPage() {
             <div className="flex-1">
               <h2 className="text-[18px] font-semibold">连接你的小米账号</h2>
               <p className="muted mt-1 text-[13px] leading-relaxed">
-                用手机上支持打开网页的扫码工具扫描二维码，再在小米账号页面完成登录。凭据会加密保存在本机。
+                用小米手机「设置 → 小米账号」、米家或小米商城扫码。请在手机上确认登录，登录凭据会加密保存。
               </p>
             </div>
             <Link to="/settings?login=1">

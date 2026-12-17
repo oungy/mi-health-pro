@@ -12,6 +12,7 @@ from .config import Settings
 from .services.query import QueryService
 from .services.scheduler import configured_interval
 from .services.sync import DATA_TYPES
+from .xiaomi.auth import QR_SCAN_HINT
 
 
 def _services(settings: Settings):
@@ -80,7 +81,8 @@ def cmd_login(settings: Settings, args: argparse.Namespace) -> int:
     async def run() -> int:
         try:
             started = await auth.start_qr()
-            print("用小米运动健康 App 扫描下面的链接生成的二维码：")
+            print(started.get("tips") or QR_SCAN_HINT)
+            print("扫描下面的链接生成的二维码：")
             print(started["login_url"])
             print(f"（{started['expires_in']} 秒内有效）")
             for _ in range(started["expires_in"] // 3):

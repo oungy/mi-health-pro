@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from .. import session as session_mod
-from ..xiaomi.auth import AuthManager, MiAuthenticationError
+from ..xiaomi.auth import QR_SCAN_HINT, AuthManager, MiAuthenticationError
 from .deps import Principal, current_principal, get_auth
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -130,7 +130,7 @@ async def qr_start(
             "token": token,
             "login_url": started["login_url"],
             "expires_in": started["expires_in"],
-            "hint": "用手机上支持打开网页的扫码工具扫描，在小米账号页面登录并确认",
+            "hint": started.get("tips") or QR_SCAN_HINT,
         },
     }
 
