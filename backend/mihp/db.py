@@ -566,6 +566,20 @@ class Database:
 
     # --- jobs ------------------------------------------------------------
 
+    def start_cli_job(
+        self, user_id: str, data_type: str, mode: str, start_date: str | None, end_date: str | None,
+    ) -> str:
+        """Record inline execution without exposing a pending job to the worker."""
+        job_id = uuid.uuid4().hex
+        now = _now()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO sync_jobs (id, user_id, data_type, mode, start_date, end_date, "
+                "status, attempts, created_at, started_at) VALUES (?, ?, ?, ?, ?, ?, 'running', 1, ?, ?)",
+                (job_id, user_id, data_type, mode, start_date, end_date, now, now),
+            )
+        return job_id
+
     def create_job(
         self,
         user_id: str,

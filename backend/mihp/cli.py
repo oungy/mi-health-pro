@@ -12,7 +12,7 @@ from .config import Settings
 from .services.query import QueryService
 from .services.scheduler import configured_interval
 from .services.sync import DATA_TYPES
-from .xiaomi.auth import QR_SCAN_HINT
+from .xiaomi.auth import QR_SCAN_HINT, MiAuthenticationError
 
 
 def _services(settings: Settings):
@@ -26,7 +26,7 @@ def cmd_status(settings: Settings, _: argparse.Namespace) -> int:
     query = QueryService(db, settings, auth)
     payload = query.status()
     data = payload["data"]
-    print(f"账号：{'已连接' if data['account']['connected'] else '未登录'}")
+    print(f"账号：{'已保存登录凭据' if data['account']['configured'] else '未登录'}")
     print(f"最近同步：{data['last_synced_at'] or '从未'}")
     print(f"同步间隔：{configured_interval(settings, db)} 分钟")
     print(f"队列：运行 {data['queue']['running']} / 待处理 {data['queue']['pending']} / 失败 {data['queue']['failed']}")
@@ -48,19 +48,26 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
 
     async def run() -> dict:
         try:
-            await auth.ensure_session()
-            job = {
-                "id": "cli",
-                "user_id": auth.stored_credentials()["user_id"],
-                "data_type": types[0],
-                "mode": args.mode,
-                "start_date": args.start,
-                "end_date": args.end,
-            }
+            engine.validate_request(types, args.mode, args.start, args.end)
+            creds = auth.stored_credentials()
+            if not creds:
+                raise MiAuthenticationError("请先登录小米账号")
+            user_id = creds["user_id"]
+            await auth.ensure_session(expected_user_id=user_id)
             results = []
             for data_type in types:
-                job["data_type"] = data_type
-                results.append(await engine.run_job(job))
+                job_id = db.start_cli_job(user_id, data_type, args.mode, args.start, args.end)
+                try:
+                    job = db.job_detail(job_id, user_id=user_id)
+                    if job is None:
+                        raise RuntimeError("无法读取刚创建的同步任务")
+                    result = await engine.run_job(job)
+                except Exception as exc:
+                    status = "blocked" if isinstance(exc, MiAuthenticationError) else "error"
+                    db.finish_job(job_id, status, str(exc))
+                    raise
+                db.finish_job(job_id, "done" if result["status"] == "ok" else "error", result.get("error"))
+                results.append(result)
             return {"results": results}
         finally:
             await client.aclose()
@@ -72,7 +79,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         print(f"同步失败：{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return int(any(item["status"] != "ok" for item in result["results"]))
 
 
 def cmd_login(settings: Settings, args: argparse.Namespace) -> int:
