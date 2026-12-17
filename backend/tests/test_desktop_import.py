@@ -34,6 +34,7 @@ def test_import_includes_uncheckpointed_history_and_keeps_account_boundaries(set
     try:
         _bind(old_db, cipher, "active")
         old_db.set_setting("auto_sync_enabled", "0")
+        old_db.set_setting("desktop_mcp", '{"enabled":true,"keys":[]}')
         old_db.upsert("daily_activity", [
             {
                 "user_id": user, "id": f"mi:act:{day}", "date": day,
@@ -58,6 +59,8 @@ def test_import_includes_uncheckpointed_history_and_keeps_account_boundaries(set
             data_dir=desktop_data, db_path=desktop_data / "mihp.db", master_key=None,
         )
         app = create_app(desktop_settings)
+        assert app.state.db.get_setting("desktop_mcp") is None
+        assert old_db.get_setting("desktop_mcp") is not None
         try:
             with TestClient(app) as client:
                 credentials = app.state.auth.stored_credentials()

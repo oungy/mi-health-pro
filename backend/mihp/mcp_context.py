@@ -8,17 +8,38 @@ OAuth-capable MCP clients expect.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .config import Settings
 from .db import Database
 from .security import hash_api_key
 
-_scopes: ContextVar[frozenset[str]] = ContextVar("mihp_scopes", default=frozenset({"read", "sync", "admin"}))
+_scopes: ContextVar[frozenset[str]] = ContextVar("mihp_scopes", default=frozenset())
+_binding: ContextVar[str | None] = ContextVar("mihp_desktop_binding", default=None)
 
 
 def current_scopes() -> frozenset[str]:
     return _scopes.get()
+
+
+@contextmanager
+def desktop_grant(binding: str, *, sync: bool) -> Iterator[None]:
+    scopes = _scopes.set(frozenset({"read", "sync"} if sync else {"read"}))
+    account = _binding.set(binding)
+    try:
+        yield
+    finally:
+        _binding.reset(account)
+        _scopes.reset(scopes)
+
+
+def check_binding(credentials: dict | None) -> None:
+    # A rebind can happen while the MCP SDK is reading the request body.
+    expected = _binding.get()
+    if expected is not None and (not credentials or credentials.get("_binding_id") != expected):
+        raise ValueError("账号已变更，请在桌面端重新创建 MCP 密钥。")
 
 
 def _headers(scope: dict) -> dict[str, str]:

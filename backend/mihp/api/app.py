@@ -28,7 +28,7 @@ from ..services.query import QueryService
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, desktop_token: str | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(
         level=getattr(logging, settings.log_level, logging.INFO),
@@ -49,6 +49,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with AsyncExitStack() as stack:
+            if desktop_token is not None:
+                await stack.enter_async_context(app.state.desktop_mcp.lifespan())
             mcp = getattr(app.state, "mcp", None)
             manager = getattr(mcp, "session_manager", None) if mcp is not None else None
             if manager is not None and hasattr(manager, "run"):
@@ -117,16 +119,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     # --- MCP (Streamable HTTP) -------------------------------------------
-    try:
-        from ..mcp_context import McpAuthMiddleware
-        from ..mcp_server import build_mcp, mcp_asgi
+    if desktop_token is not None:
+        from ..desktop_mcp import install_desktop_access
 
-        mcp = build_mcp(query, settings, db, engine)
-        app.state.mcp = mcp
-        app.mount("/mcp", McpAuthMiddleware(mcp_asgi(mcp), settings, db, oauth))
-        logger.info("MCP mounted at /mcp")
-    except Exception:  # noqa: BLE001 - MCP must not take the API down
-        logger.exception("MCP mount failed; run `python -m mihp.mcp_server` instead")
+        install_desktop_access(app, desktop_token)
+    else:
+        try:
+            from ..mcp_context import McpAuthMiddleware
+            from ..mcp_server import build_mcp, mcp_asgi
+
+            mcp = build_mcp(query, settings, db, engine)
+            app.state.mcp = mcp
+            app.mount("/mcp", McpAuthMiddleware(mcp_asgi(mcp), settings, db, oauth))
+            logger.info("MCP mounted at /mcp")
+        except Exception:  # noqa: BLE001 - MCP must not take the API down
+            logger.exception("MCP mount failed")
 
     # --- built frontend ----------------------------------------------------
     dist = settings.frontend_dist

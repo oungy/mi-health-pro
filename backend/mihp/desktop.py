@@ -16,8 +16,6 @@ from pathlib import Path
 from threading import Thread
 
 import uvicorn
-from fastapi import Request
-from fastapi.responses import JSONResponse
 
 from .api.app import create_app
 from .bootstrap import build_services
@@ -48,22 +46,7 @@ async def _serve(settings: Settings, secret: str) -> None:
     if dist is None or not (dist / "index.html").is_file():
         raise RuntimeError("找不到内置的前端页面。请重新安装或完整解压应用。")
     recover_import(settings.data_dir)
-    app = create_app(settings)
-
-    @app.middleware("http")
-    async def desktop_access(request: Request, call_next):
-        presented = request.headers.get("x-mihp-desktop", "").encode("utf-8")
-        if not secrets.compare_digest(presented, secret.encode("ascii")):
-            return JSONResponse({"detail": "desktop access required"}, status_code=403)
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
-        )
-        return response
+    app = create_app(settings, desktop_token=secret)
 
     config = uvicorn.Config(
         app, host="127.0.0.1", loop="asyncio", http="h11", ws="none", lifespan="on",

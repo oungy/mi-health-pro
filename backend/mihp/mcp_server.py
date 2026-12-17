@@ -27,10 +27,20 @@ def build_mcp(
     settings: Settings,
     db: Database,
     engine: SyncEngine | None = None,
+    *,
+    desktop: bool = False,
 ):
     from mcp.server.fastmcp import FastMCP
 
     security = None
+    if desktop:
+        # A separate stateless transport ensures each tool call sees the current
+        # key's scope, even after another agent connects or a key is revoked.
+        return _register_tools(
+            FastMCP("mi-health-pro", instructions=INSTRUCTIONS, streamable_http_path="/mcp",
+                    stateless_http=True, json_response=True),
+            query, settings, engine,
+        )
     try:
         from mcp.server.transport_security import TransportSecuritySettings
 
@@ -64,6 +74,10 @@ def build_mcp(
         except TypeError:
             mcp = FastMCP("mi-health-pro", instructions=INSTRUCTIONS)
 
+    return _register_tools(mcp, query, settings, engine)
+
+
+def _register_tools(mcp, query: QueryService, settings: Settings, engine: SyncEngine | None):
     @mcp.tool()
     def health_overview(day: str | None = None) -> dict:
         """今日健康概览：活动、心率、睡眠、血氧、压力、运动、体重。
@@ -149,7 +163,7 @@ def build_mcp(
             }
         if engine is None:
             return {"status": "error", "error": "worker 未装配，无法入队"}
-        creds = query.auth.stored_credentials()
+        creds = query.credentials()
         if creds is None:
             return {"status": "error", "error": "尚未登录小米账号"}
         try:

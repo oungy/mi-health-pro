@@ -80,6 +80,9 @@ def import_directory(source_dir: Path, data_dir: Path) -> Path | None:
             credential = db.load_credentials()
             if credential is not None:
                 cipher.decrypt_json(credential["secret"])
+            # Import health history, never a listening port or agent grants.
+            with db.transaction() as conn:
+                conn.execute("DELETE FROM app_settings WHERE key = 'desktop_mcp'")
         except SecurityError as exc:
             raise ValueError("master.key 与数据库中的账号凭据不匹配。") from exc
         finally:

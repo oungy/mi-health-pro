@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from ..config import Settings
 from ..db import Database, parse_json_column
+from ..mcp_context import check_binding
 from ..timeutil import (
     date_range,
     month_bounds,
@@ -71,8 +72,13 @@ class QueryService:
 
     # --- envelope helpers ---------------------------------------------------
 
-    def _user_id(self) -> str | None:
+    def credentials(self) -> dict | None:
         creds = self.auth.stored_credentials()
+        check_binding(creds)
+        return creds
+
+    def _user_id(self) -> str | None:
+        creds = self.credentials()
         return creds["user_id"] if creds else None
 
     def _sync_rows(self, user_id: str | None) -> dict[str, dict]:
@@ -120,7 +126,7 @@ class QueryService:
         return {"status": "ok", "data": status, "meta": {"source": "local_config"}}
 
     def status(self, *, include_counts: bool = True) -> dict:
-        creds = self.auth.stored_credentials()
+        creds = self.credentials()
         user_id = creds["user_id"] if creds else None
         if user_id is None:
             sync_state: list[dict] = []
