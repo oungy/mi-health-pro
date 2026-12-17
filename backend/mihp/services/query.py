@@ -119,7 +119,7 @@ class QueryService:
         status = self.auth.status()
         return {"status": "ok", "data": status, "meta": {"source": "local_config"}}
 
-    def status(self) -> dict:
+    def status(self, *, include_counts: bool = True) -> dict:
         creds = self.auth.stored_credentials()
         user_id = creds["user_id"] if creds else None
         if user_id is None:
@@ -129,7 +129,7 @@ class QueryService:
             counts: dict[str, int] = {}
         else:
             sync_state = self.db.list_sync_states(user_id)
-            coverage = self.db.coverage(user_id)
+            coverage = self.db.coverage(user_id) if include_counts else []
             jobs = self.db.list_jobs(limit=20, user_id=user_id)
             counts = self.db.job_counts(user_id)
         account = self.auth.status_for(creds)
@@ -152,7 +152,8 @@ class QueryService:
                     "last_attempt_at": row.get("last_attempt_at"),
                     "last_error": row.get("last_error"),
                     "consecutive_failures": row.get("consecutive_failures", 0),
-                    "rows": cover_by_type.get(row["data_type"], {}).get("rows", 0),
+                    "rows": cover_by_type.get(row["data_type"], {}).get("rows", 0)
+                    if include_counts else None,
                 }
                 for row in sync_state
             ],

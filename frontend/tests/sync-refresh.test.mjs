@@ -23,8 +23,29 @@ after(async () => {
   await vite?.close();
 });
 
-test("health data refreshes when a polled sync succeeds", async (t) => {
+function mockBrowser(t) {
   let poll;
+  const original = ["window", "document", "localStorage"].map((key) =>
+    [key, Object.getOwnPropertyDescriptor(globalThis, key)]
+  );
+  globalThis.document = Object.assign(new EventTarget(), { hidden: false });
+  globalThis.window = { setInterval: (fn) => { poll = fn; return 1; }, clearInterval() {} };
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true, value: { getItem: () => null },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  return () => poll();
+}
+
+test("health data refreshes when a polled sync succeeds", async (t) => {
+  let tree;
+  t.after(async () => { await act(async () => tree?.unmount()); });
+  const poll = mockBrowser(t);
   let app;
   let healthReads = 0;
   let displayedValue;
@@ -40,7 +61,7 @@ test("health data refreshes when a polled sync succeeds", async (t) => {
       jobs = [{ id: "job", data_type: "sleep", status: "pending", finished_at: null }];
       return Response.json({ status: "ok", data: { enqueued: ["job"] } });
     }
-    assert.equal(url, "/api/status");
+    assert.equal(url, "/api/status?include_counts=false");
     if (firstStatus) {
       firstStatus = false;
       await initialStatus;
@@ -58,20 +79,6 @@ test("health data refreshes when a polled sync succeeds", async (t) => {
         jobs,
       },
     });
-  });
-  const originalWindow = globalThis.window;
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  globalThis.window = { setInterval: (callback) => { poll = callback; return 1; }, clearInterval() {} };
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true, value: { getItem: () => null },
-  });
-  let tree;
-  t.after(async () => {
-    await act(async () => tree?.unmount());
-    if (originalWindow === undefined) delete globalThis.window;
-    else globalThis.window = originalWindow;
-    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
-    else delete globalThis.localStorage;
   });
 
   function HealthPanel() {
@@ -109,4 +116,37 @@ test("health data refreshes when a polled sync succeeds", async (t) => {
 
   await act(async () => poll());
   assert.equal(healthReads, initialReads + 1);
+});
+
+test("polling sleeps while hidden and stale responses cannot overwrite sync page counts", async (t) => {
+  let tree;
+  t.after(async () => { await act(async () => tree?.unmount()); });
+  let app;
+  const poll = mockBrowser(t);
+  let resolveLight;
+  const light = new Promise((resolve) => { resolveLight = resolve; });
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(url);
+    if (urls.length === 1) await light;
+    return Response.json({ status: "ok", data: {
+      account: { configured: true, binding_id: "fixture" },
+      types: [{ data_type: "sleep", rows: url === "/api/status" ? 42 : null }], jobs: [],
+    } });
+  });
+  function Panel() { app = useApp(); return null; }
+  const render = (includeCounts) => createElement(AppProvider, { includeCounts }, createElement(Panel));
+  await act(async () => { tree = create(render(false)); });
+  await act(async () => poll());
+  assert.deepEqual(urls, ["/api/status?include_counts=false"]);
+  await act(async () => tree.update(render(true)));
+  assert.equal(app.status.types[0].rows, 42);
+  await act(async () => resolveLight());
+  assert.equal(app.status.types[0].rows, 42);
+  document.hidden = true;
+  await act(async () => poll());
+  assert.equal(urls.length, 2);
+  document.hidden = false;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  assert.deepEqual(urls, ["/api/status?include_counts=false", "/api/status", "/api/status"]);
 });

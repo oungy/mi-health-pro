@@ -38,7 +38,10 @@ function syncDataChanged(previous: StatusPayload, current: StatusPayload): boole
   );
 }
 
-export function AppProvider({ children }: { children: React.ReactNode }) {
+export function AppProvider({ children, includeCounts = false }: {
+  children: React.ReactNode;
+  includeCounts?: boolean;
+}) {
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -46,28 +49,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [lastAction, setLastAction] = useState<string | null>(null);
   const previousStatus = useRef<StatusPayload | null>(null);
   const pendingStatus = useRef<Promise<void> | null>(null);
+  const countsRequested = useRef(includeCounts);
 
   const bump = useCallback(() => setRefreshKey((value) => value + 1), []);
 
   const reloadStatus = useCallback(() => {
-    if (!pendingStatus.current) {
-      pendingStatus.current = api.status().then(({ data }) => {
-        const changed = previousStatus.current
-          ? syncDataChanged(previousStatus.current, data)
-          : data.types.some((type) => type.last_success_at);
-        if (changed) {
-          bump();
-        }
-        previousStatus.current = data;
-        setStatus(data);
-        setStatusError(null);
-      }).catch((error: unknown) => {
+    // A manual refresh (login, logout, sync) takes precedence over an older poll.
+    const request = api.status(countsRequested.current).then(({ data }) => {
+      if (pendingStatus.current !== request) return;
+      const changed = previousStatus.current
+        ? syncDataChanged(previousStatus.current, data)
+        : data.types.some((type) => type.last_success_at);
+      if (changed) bump();
+      previousStatus.current = data;
+      setStatus(data);
+      setStatusError(null);
+    }).catch((error: unknown) => {
+      if (pendingStatus.current === request) {
         setStatusError(error instanceof Error ? error.message : "无法读取同步状态");
-      }).finally(() => {
-        pendingStatus.current = null;
-      });
-    }
-    return pendingStatus.current;
+      }
+    }).finally(() => {
+      if (pendingStatus.current === request) pendingStatus.current = null;
+    });
+    pendingStatus.current = request;
+    return request;
   }, [bump]);
 
   const triggerSync = useCallback(
@@ -93,12 +98,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    void reloadStatus();
-    const timer = window.setInterval(() => {
-      void reloadStatus();
-    }, 20000);
-    return () => window.clearInterval(timer);
-  }, [reloadStatus]);
+    const needCounts = includeCounts && !countsRequested.current;
+    countsRequested.current = includeCounts;
+    const poll = () => {
+      if (!document.hidden && !pendingStatus.current) void reloadStatus();
+    };
+    if (needCounts) void reloadStatus();
+    else poll();
+    const timer = window.setInterval(poll, 20000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [includeCounts, reloadStatus]);
 
   const value = useMemo(
     () => ({ status, statusError, refreshKey, syncing, lastAction, reloadStatus, triggerSync, bump }),

@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useMatch } from "react-router-dom";
 import { AppProvider, useApp } from "./lib/context";
 import { useTheme } from "./lib/theme";
 import AuthGate from "./components/AuthGate";
@@ -48,9 +48,10 @@ function Shell() {
 }
 
 export default function App() {
+  const onSyncPage = useMatch("/sync") !== null;
   return (
     <AuthGate>
-      <AppProvider>
+      <AppProvider includeCounts={onSyncPage}>
         <Shell />
       </AppProvider>
     </AuthGate>

@@ -25,10 +25,11 @@ def _guard(value: str | None, name: str) -> str | None:
 
 @router.get("/status")
 def status(
+    include_counts: bool = Query(default=True, description="Include historical row counts per type"),
     query: QueryService = Depends(get_query),
     _: Any = Depends(current_principal),
 ) -> dict:
-    return query.status()
+    return query.status(include_counts=include_counts)
 
 
 @router.get("/account")

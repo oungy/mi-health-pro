@@ -76,7 +76,7 @@ export type SyncTypeStatus = {
   last_attempt_at: string | null;
   last_error: string | null;
   consecutive_failures: number;
-  rows: number;
+  rows: number | null;
 };
 
 export type SyncJob = {
@@ -264,7 +264,8 @@ export type SettingsPayload = {
 /* ---------- endpoints ---------- */
 
 export const api = {
-  status: () => request<StatusPayload>("/status"),
+  status: (includeCounts = true) =>
+    request<StatusPayload>(includeCounts ? "/status" : "/status?include_counts=false"),
   account: () => request<Account>("/account"),
   overview: (date?: string) => request<Overview>(`/overview${query({ date })}`),
   daily: (start?: string, end?: string) =>

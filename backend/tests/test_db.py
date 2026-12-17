@@ -36,6 +36,20 @@ def test_read_snapshot_is_consistent_while_worker_writes(db: Database):
         worker.close()
 
 
+def test_coverage_keeps_counts_and_bounds_per_user(db: Database):
+    db.upsert("daily_activity", [
+        _activity("2026-01-07", 7), _activity("2026-01-02", 2),
+        _activity("2026-01-01", 1, "other"),
+    ])
+    by_type = {row["data_type"]: row for row in db.coverage("u1")}
+    assert by_type["daily_activity"] == {
+        "data_type": "daily_activity", "rows": 2, "first": "2026-01-02", "last": "2026-01-07",
+    }
+    assert by_type["heart_rate"] == {
+        "data_type": "heart_rate", "rows": 0, "first": None, "last": None,
+    }
+
+
 def test_upsert_is_idempotent(db: Database):
     first = db.upsert("daily_activity", [_activity("2026-01-02", 1000)])
     assert first == {"records": 1, "changed": 1, "unchanged": 0}

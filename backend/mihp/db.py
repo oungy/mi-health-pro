@@ -260,6 +260,10 @@ _SCHEMA = [
     )""",
     """CREATE INDEX IF NOT EXISTS idx_sync_jobs_status
        ON sync_jobs(status, priority, created_at)""",
+    """CREATE INDEX IF NOT EXISTS idx_sync_jobs_user_created
+       ON sync_jobs(user_id, created_at)""",
+    """CREATE INDEX IF NOT EXISTS idx_sync_jobs_user_status
+       ON sync_jobs(user_id, status)""",
     """CREATE TABLE IF NOT EXISTS sync_chunks (
         job_id TEXT NOT NULL,
         seq INTEGER NOT NULL,
@@ -403,8 +407,7 @@ class Database:
     # --- generic helpers -------------------------------------------------
 
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
-        rows = self.conn.execute(sql, params).fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row) for row in self.conn.execute(sql, params)]
 
     def query_one(self, sql: str, params: Sequence[Any] = ()) -> dict[str, Any] | None:
         row = self.conn.execute(sql, params).fetchone()
@@ -829,10 +832,13 @@ class Database:
         """First/last timestamp and row count per data type."""
         out: list[dict[str, Any]] = []
         for name, spec in TABLES.items():
+            # Separate the aggregates so SQLite can seek to the first and last
+            # timestamps in the (user_id, time) index instead of comparing every row.
             row = self.query_one(
-                f"SELECT COUNT(*) AS rows, MIN({spec.time_column}) AS first, "
-                f"MAX({spec.time_column}) AS last FROM {spec.name} WHERE user_id = ?",
-                (user_id,),
+                f"SELECT (SELECT COUNT(*) FROM {spec.name} WHERE user_id = ?) AS rows, "
+                f"(SELECT MIN({spec.time_column}) FROM {spec.name} WHERE user_id = ?) AS first, "
+                f"(SELECT MAX({spec.time_column}) FROM {spec.name} WHERE user_id = ?) AS last",
+                (user_id, user_id, user_id),
             )
             out.append(
                 {

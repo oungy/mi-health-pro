@@ -58,6 +58,26 @@ def test_status_without_account(client):
     assert payload["data"]["stale"] is True
 
 
+def test_status_can_skip_history_counts(client, settings, db, auth, monkeypatch):
+    auth.save_credentials("u1", "fixture")
+    _seed(settings.db_path)
+    _seed(settings.db_path, "another")
+    db.create_job("u1", "heart_rate")
+    full = client.get("/api/status").json()
+    assert full["data"]["types"][0]["rows"] == 1
+
+    scanned = []
+    def record_scan(self, user_id):
+        scanned.append(user_id)
+        return []
+
+    monkeypatch.setattr(Database, "coverage", record_scan)
+    poll = client.get("/api/status?include_counts=false").json()
+    assert not scanned
+    full["data"]["types"][0]["rows"] = None
+    assert poll == full
+
+
 def test_overview_shape(client, settings, db):
     _seed(settings.db_path)
     from mihp.security import CredentialCipher
