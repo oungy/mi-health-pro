@@ -2,36 +2,19 @@
 
 ## 1. 系统总览
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│  Browser (React + TS + Tailwind)                                 │
-│  首页 / 心率 / 睡眠 / 血氧 / 压力 / 运动 / 身体 / 日历 / 同步 / 设置 │
-└───────────────▲──────────────────────────────────────────────────┘
-                │ REST /api/*        │ MCP /mcp (Streamable HTTP)
-┌───────────────┴────────────────────┴─────────────────────────────┐
-│  FastAPI 应用（无状态）                                           │
-│  ├─ api/routes_*        参数校验 + 鉴权 + 序列化                  │
-│  ├─ mcp_server          FastMCP，工具 = 薄封装                    │
-│  └─ services/query.py   ★ 唯一查询层（REST 与 MCP 共用）           │
-└───────────────▲──────────────────────────────────────────────────┘
-                │ 只读查询（WAL 允许并发读）
-┌───────────────┴──────────────────────────────────────────────────┐
-│  SQLite（WAL, busy_timeout, 单写者）                              │
-│  规范化表 8 张 + raw_records + sync_state + sync_jobs             │
-│  + sync_chunks + api_keys + app_settings + credentials            │
-└───────────────▲──────────────────────────────────────────────────┘
-                │ 事务写入 + 任务认领
-┌───────────────┴──────────────────────────────────────────────────┐
-│  Sync Worker（独立进程 / 容器，可多实例但默认 1）                  │
-│  ├─ scheduler  每类型独立间隔 + 到期入队                          │
-│  ├─ engine     分块 / 游标 / 重试 / 断点续传 / 幂等 UPSERT         │
-│  └─ xiaomi     auth（扫码/续期）+ client（签名/分页/限流）         │
-└───────────────▲──────────────────────────────────────────────────┘
-                │ HTTPS（RC4 + SHA1 签名）
-        https://hlth.io.mi.com  ·  account.xiaomi.com
+```mermaid
+flowchart LR
+    UI["浏览器或 Windows 桌面窗口"] -->|REST| API["FastAPI"]
+    Client["MCP 客户端"] -->|Streamable HTTP| API
+    API -->|健康查询| Query["QueryService"]
+    Query -->|读取| DB[("SQLite")]
+    API <-->|设置、账号与任务| DB
+    Worker["同步 worker"] <-->|领取任务、写入记录与更新进度| DB
+    Worker <-->|同步记录| Cloud["小米云端"]
+    API <-->|扫码登录| Cloud
 ```
 
-**为什么 worker 独立**：上游把"同步"和"查询"放同一把锁里，长同步会拖住 API。这里 worker 与 API 只通过 SQLite 交互，API 不持有任何同步锁；即使同步卡在 200 页分页，首页仍然毫秒级返回。
+worker 从小米云端拉取记录，API 直接查询本地数据库。二者通过 SQLite 共享进度、设置与登录凭据。Windows 版由 Electron 管理这两个进程，自托管版由 Docker Compose 或启动脚本管理。
 
 ---
 
@@ -41,14 +24,16 @@
 Mi Health Pro/
 ├── docker-compose.yml
 ├── .env.example
-├── docs/{RESEARCH,ARCHITECTURE,DEPLOY,UPGRADING}.md
+├── docs/{RESEARCH,ARCHITECTURE,DEPLOY,DEVELOPMENT,UPGRADING}.md
+├── desktop/                  Electron、服务启动与 Windows 打包
 ├── backend/
 │   ├── pyproject.toml · Dockerfile
 │   ├── mihp/
 │   │   ├── config.py          环境变量 → Settings
 │   │   ├── db.py              连接、迁移、表规格、UPSERT 生成
 │   │   ├── security.py        Fernet 凭据加密、API Key 哈希
-│   │   ├── models.py          领域模型（pydantic）
+│   │   ├── desktop.py         桌面服务入口
+│   │   ├── desktop_import.py  旧数据检查、导入与恢复
 │   │   ├── xiaomi/
 │   │   │   ├── crypto.py      nonce / 签名 / RC4
 │   │   │   ├── auth.py        serviceLogin、扫码、续期、会话缓存
@@ -58,15 +43,18 @@ Mi Health Pro/
 │   │   │   ├── query.py       ★ REST + MCP 共享查询层
 │   │   │   ├── sync.py        同步引擎
 │   │   │   ├── scheduler.py   调度器 + 任务循环
-│   │   │   └── posture.py     新鲜度 / stale 判定
+│   │   │   └── diagnostics.py 原始记录诊断与重新解析
 │   │   ├── api/
 │   │   │   ├── app.py         应用装配、CORS、Host 校验
 │   │   │   ├── deps.py        API Key 鉴权
 │   │   │   ├── routes_health.py
 │   │   │   ├── routes_sync.py
 │   │   │   ├── routes_auth.py
+│   │   │   ├── routes_diagnostics.py
+│   │   │   ├── routes_oauth.py
 │   │   │   └── routes_admin.py
 │   │   ├── mcp_server.py
+│   │   ├── worker.py          同步 worker 入口
 │   │   └── main.py            uvicorn 入口
 │   └── tests/
 └── frontend/
@@ -80,35 +68,36 @@ Mi Health Pro/
 
 ### 3.1 规范化表
 
-八张业务表 + 一张原始表。所有表都有 `user_id`，主键 `(user_id, id)`，`id` 由上游自然键确定性派生 → 重复拉取只会 UPSERT，不会产生重复行。
+八张业务表的主键为 `(user_id, id)`，`id` 由上游记录的标识或时间派生。原始记录表 `raw_records` 使用 `(user_id, data_type, source_key)` 作为主键。重复拉取同一条记录时，按主键更新。
 
 | 表 | 时间列 | 幂等键 |
 | --- | --- | --- |
 | `daily_activity` | `date`(YYYY-MM-DD) | `mi:act:{date}` |
-| `heart_rate_samples` | `timestamp` | `mi:hr:{ts}` / `mi:rhr:{ts}` |
-| `sleep_sessions` | `end_at`（归属起床日） | `mi:sleep:{sid}:{ts}` |
-| `workouts` | `start_at` | `mi:work:{sid}:{ts}` |
-| `body_measurements` | `timestamp` | `mi:body:{ts}` |
-| `spo2_samples` | `timestamp` | `mi:spo2:{ts}` |
-| `stress_samples` | `timestamp` | `mi:stress:{ts}` |
+| `heart_rate_samples` | `ts` | `mi:hr:{ts}` / `mi:rhr:{ts}` |
+| `sleep_sessions` | `start_at` / `end_at`（归属起床日） | `mi:sleep:{record_id}:{anchor}` |
+| `workouts` | `start_at` | `mi:work:{workout_id}` |
+| `body_measurements` | `ts` | `mi:body:{ts}` |
+| `spo2_samples` | `ts` | `mi:spo2:{ts}` |
+| `stress_samples` | `ts` | `mi:stress:{ts}` |
 | `abnormal_heart_beat_events` | `start_at` | `mi:ahb:{ts}` |
 | `raw_records` | `fetched_at` | `(user_id, data_type, source_key)` |
 
-写入统一走 `UPSERT ... ON CONFLICT(user_id,id) DO UPDATE ... WHERE (cols) IS NOT (excluded.cols)`：内容未变时不产生写放大，也不会刷新 `updated_at`，因此"同步成功"不会被伪造。
+业务表使用带条件的 UPSERT。内容未变时，保留已有的 `updated_at`。同步结果和最后一次成功的时间单独存放在 `sync_state`。
 
 ### 3.2 同步状态
 
 ```sql
 sync_state(user_id, data_type, cursor_at, last_success_at, last_attempt_at,
-           last_error, backfill_done, updated_at, PRIMARY KEY(user_id, data_type))
-sync_jobs(id, user_id, data_type, start_date, end_date, mode, status,
-          priority, attempts, max_attempts, error, created_at, started_at, finished_at)
-sync_chunks(job_id, seq, start_date, end_date, status, records, error, updated_at)
+           last_error, consecutive_failures, updated_at, PRIMARY KEY(user_id, data_type))
+sync_jobs(id, user_id, data_type, mode, start_date, end_date, priority,
+          status, attempts, error, created_at, started_at, finished_at)
+sync_chunks(job_id, seq, start_date, end_date, status, records, error, updated_at,
+            PRIMARY KEY(job_id, seq))
 ```
 
-- `cursor_at`：该类型**已成功入库**的最大记录时间。游标只在整块提交成功后推进。
-- `sync_chunks`：断点续传的粒度。worker 重启后 `running` 的 job 与 chunk 回到 `pending`，从第一个非 `done` 的块继续。
-- `mode`：`incremental`（游标回看）/ `backfill`（指定区间补历史）/ `full`（忽略游标重拉窗口）。
+- 每类指标的游标在任务的全部分块成功后更新，旧时间不会覆盖较新的值。
+- worker 启动时把中断的任务和分块从 `running` 改回 `pending`。重试时复用已有分块，跳过已完成的部分。
+- `incremental` 按游标回看。未指定起始日期时，`backfill` 和 `full` 都重新查询配置的历史窗口。显式起始日期优先。
 
 ---
 
@@ -118,20 +107,7 @@ sync_chunks(job_id, seq, start_date, end_date, status, records, error, updated_a
 
 ### 4.1 会话生命周期
 
-```
-Credentials(user_id, pass_token, region)
-        │  Fernet 解密（主密钥来自环境）
-        ▼
-AuthSession  ──serviceLogin──▶ ssecurity + cookies + 轮换后的 passToken
-        │                          │
-        │  并发 401/403 时         │ 每 30 分钟或失败时刷新
-        ▼                          ▼
-   client._post_signed()  ◀── signed_nonce
-```
-
-- `_reauth_lock` + `auth_epoch`：并发请求同时 401 时只刷一次。
-- 刷新成功后**立即把轮换后的 passToken 落库**（上游会轮换），否则重启会掉登录。
-- 刷新失败进入冷却窗口（最多 30 s），避免把账号打到风控。
+扫码后，后端将加密的登录凭据和新的 `binding_id` 写入数据库。进程内的会话与绑定标识关联。重新扫码或退出后，worker 会检查账号与绑定状态。登录过程使用 `_login_lock` 和 `epoch` 合并并发刷新，凭据轮换时比对旧密文后再更新。
 
 ### 4.2 签名
 
@@ -147,8 +123,8 @@ signed_nonce = SHA256(ssecurity_bytes || nonce)
 ### 4.3 限流预算
 
 - 令牌桶：`MIHP_RATE_PER_MINUTE`（默认 30），桶容量 5。
-- 每个 `_fetch_key` 至少 1 次请求；5 分钟节奏下高优先级类型合计约 6~10 次/分钟，留足余量。
-- 识别 `429`、`-20001`、`too many requests`、`system busy`，按 `Retry-After` 或指数退避（1→2→4 s，上限 30 s）冷却，**冷却对全局生效**。
+- 每次同步的实际请求量随分页、指标、历史范围与重试次数变化。
+- 遇到限流时按 `Retry-After` 或从 2 秒开始的指数退避加入随机延迟。每次冷却最多 30 秒，同一个客户端内的请求共享冷却时间。
 
 ---
 
@@ -158,7 +134,7 @@ signed_nonce = SHA256(ssecurity_bytes || nonce)
 
 | 数据类型 | 默认间隔 | 回看重叠 | 说明 |
 | --- | --- | --- | --- |
-| daily_activity | 5 min | 2 天 | 近实时；当天数据会被上游反复修订 |
+| daily_activity | 5 min | 2 天 | 当天数据可能多次变化 |
 | heart_rate | 5 min | 1 天 | 采样频率高 |
 | spo2 | 10 min | 2 天 | |
 | stress | 10 min | 2 天 | |
@@ -167,49 +143,33 @@ signed_nonce = SHA256(ssecurity_bytes || nonce)
 | body_measurements | 6 h | 30 天 | 体重秤事件稀疏 |
 | abnormal_heart_beat | 60 min | 7 天 | |
 
-**5 分钟是默认节奏**，但所有间隔都有下限（`MIHP_MIN_INTERVAL_MINUTES`，默认 5），配置更小的值会被抬到下限，避免无限频率请求。
+设置页的间隔适用于活动、心率、血氧和压力，生效值取各自下限与配置值中的较大者。其他指标沿用固定周期。
 
 ### 5.2 单类型增量流程
 
-```
-end   = 今天（区域时区）
-start = max(游标日 - overlap, end - backfill_days)      # incremental
-      或 用户指定区间                                    # backfill
-      或 end - window                                   # full
-按 chunk_days=7 切块
-for chunk in chunks:
-    if chunk.status == done: continue          # 断点续传
-    for attempt in 1..3:
-        records = adapter.iter(chunk)          # 上游分页 + 游标循环检测
-        mapped  = mapping.map(records, type)   # 容错，缺失字段跳过并计数
-        with tx:
-            upsert(mapped)                     # 幂等
-            save raw_records                   # 原样 JSON
-            mark chunk done
-            sync_state.cursor_at = max(...)    # 只在提交后推进
-        break
-    else: mark chunk failed, 记录 error, 停止本类型
-```
-
-**不阻塞 API**：worker 进程独立；引擎内同时只处理一个 job，类型之间串行（降低风控面），用户可一次入队多类型。
+1. 在配置的时区确定截止日。在没有显式起始日时，历史窗口从截止日向前数 `backfill_days - 1` 天，包含两端。
+2. 增量任务已有游标时，从游标日期向前回看 `overlap_days - 1` 天，且不早于历史窗口的起始日。
+3. 默认每 7 天切一块。按顺序处理未完成的分块，从小米接口分页获取数据，再进行字段映射。
+4. 保存原始记录、写入标准化记录、标记分块完成分别提交。中途退出时，重跑未完成分块依靠 UPSERT 去重。
+5. 所有分块成功后记录最近成功时间并更新游标。任务结果写回 `sync_jobs`。
 
 ### 5.3 失败与重试
 
-- 单块 3 次重试，指数退避。
-- 认证错误 → 刷新会话后重试一次；仍失败则标记 `auth_error`，任务 `blocked`，UI 提示重新登录。
-- 限流 → 尊重 `Retry-After`，任务回 `pending` 并在冷却后继续，不消耗重试次数。
-- worker 崩溃：启动时 `running → pending`，chunk 同理。
+- 普通云端错误默认每块最多尝试 3 次。调度器按失败次数退避，最长等待 60 分钟。
+- 遇到认证错误时尝试刷新会话。再次失败后任务进入 `blocked`，UI 提示重新登录。
+- 遇到限流时客户端进入冷却，持续失败时分块会标记为失败。
+- worker 意外停止后，重启时会将正在运行的任务和分块重置为待处理。
 
 ---
 
 ## 6. 查询层（REST 与 MCP 共用）
 
-`services/query.py: QueryService` 是唯一读路径。每个返回值都是：
+REST 与 MCP 的健康查询使用同一个 `QueryService`，下面是响应结构示例。
 
 ```json
 {
   "status": "ok",
-  "data": { ... },
+  "data": {},
   "meta": {
     "source": "mi_fitness_cloud",
     "data_as_of": "2026-12-06T08:12:00+08:00",
@@ -220,13 +180,13 @@ for chunk in chunks:
 }
 ```
 
-- `data_as_of`：**数据本身的时间**（最后一条记录）。
-- `last_synced_at`：**最近一次成功同步的时间**。
-- `stale`：`now - last_synced_at > 该类型的 stale 阈值`。
+- `data_as_of` 表示所查询数据对应的时间。
+- `last_synced_at` 取涉及指标中最近一次成功同步的时间。
+- `stale` 在没有有效成功时间或距上次成功超过 `MIHP_STALE_MINUTES` 时为真，默认阈值是 30 分钟。多指标摘要中的这个值无法代表每一项的更新情况。
 
-首页同时展示两者，绝不把历史数据伪装成实时数据。
+页面可见时每 20 秒检查同步状态。只有同步页需要完整的记录数，其他页面传 `include_counts=false`。任务列表按账号和创建时间检索，队列计数按账号和状态分组。两条查询分别使用对应的复合索引。
 
-REST 路由与 MCP 工具都是 `QueryService` 的薄封装，参数与返回结构一致，因此"在 UI 看到的"与"Claude 查到的"必然相同。
+血氧和压力页的每日汇总、分布与最新样本使用同一个 SQLite 读事务。区间均值用全部样本的总和除以样本数。明细通过 SQL 的 `LIMIT` 截取最近的记录，再恢复成时间正序。
 
 ---
 
@@ -234,8 +194,8 @@ REST 路由与 MCP 工具都是 `QueryService` 的薄封装，参数与返回结
 
 - 传输：**Streamable HTTP**，挂载在 `/mcp`。
 - 工具：`health_overview`、`daily_steps`、`heart_rate`、`sleep`、`spo2`、`stress`、`workouts`、`body_measurements`、`trends`、`sync_status`、`trigger_sync`、`data_coverage`。
-- 鉴权与 REST 相同（`X-API-Key` / `Authorization: Bearer`）；`trigger_sync` 需要 `sync` scope。
-- `trigger_sync` 只**入队**，立即返回 `job_id`，绝不等待同步完成。
+- 启用鉴权时可用 `X-API-Key` 或 `Authorization: Bearer`。`trigger_sync` 需要 `sync` 权限。
+- `trigger_sync` 将任务入队，通过 `data.enqueued` 返回任务编号列表。任务由 worker 异步执行。
 
 ---
 
@@ -243,11 +203,11 @@ REST 路由与 MCP 工具都是 `QueryService` 的薄封装，参数与返回结
 
 | 面 | 措施 |
 | --- | --- |
-| 凭据 | Fernet（AES-128-CBC + HMAC）加密，主密钥仅环境变量；`passToken` 与 `ssecurity` 不写日志 |
-| API | 可选 API Key（SHA-256 存储，仅展示前缀）；scope `read` / `sync` |
-| 浏览器 | CORS 默认同源；Host 头白名单防 DNS rebinding |
-| 上游 | 拒绝非 `*.xiaomi.com` / `*.io.mi.com` 的跳转地址 |
-| 容器 | 非 root 用户；数据卷权限 0700 |
+| 凭据 | 使用 Fernet 加密登录凭据。主密钥来自环境变量或 `master.key`。SQLite 中的健康记录未整体加密。 |
+| API | API Key 只保存哈希和前缀，可授予 `read`、`sync` 和 `admin` 权限。 |
+| 浏览器 | 可启用管理密码和会话 Cookie。默认允许两个本地开发来源，Host 白名单需单独配置。 |
+| 上游 | 检查登录回调和轮询地址域名。 |
+| 容器 | 进程使用非 root 用户运行，默认仅向本机回环地址发布端口。 |
 
 ---
 
@@ -256,20 +216,13 @@ REST 路由与 MCP 工具都是 `QueryService` 的薄封装，参数与返回结
 - React 18 + TypeScript + Vite + Tailwind。
 - 设计语言：Apple 健康 —— 大标题、圆角卡片、细描边、系统字体栈、系统级色彩（红/橙/绿/蓝/紫/青）。
 - 图表自绘 SVG（面积图、柱状图、环形进度、睡眠阶段条），不引入通用图表库，保证视觉一致与体积可控。
-- 深浅色跟随系统并可手动切换；导航在移动端为底部 Tab Bar，桌面端为侧边栏。
-- 每个数据页顶部展示 `last_synced_at` 与 `data_as_of`；数据缺失显示空状态，不补假数据。
+- 深浅色跟随系统并可手动切换。移动端使用底部导航栏，桌面端使用侧边栏。
+- 页面展示最近成功同步时间和过期提示。摘要会通过 `activity.available` 区分缺少活动记录和记录值为零。
 
 ---
 
 ## 10. 部署
 
-```yaml
-services:
-  api:    uvicorn mihp.main:app   (读)
-  worker: python -m mihp.worker   (写)
-  web:    nginx 静态站点 + 反代 /api /mcp
-volumes:
-  mihp-data: /data                (SQLite + 主密钥)
-```
+Docker Compose 启动 `api` 和 `worker` 两个容器，共用挂载在 `/data` 的 `mihp-data` 卷。FastAPI 提供构建好的网页，另配反向代理可用于 HTTPS。
 
-重启后：账号（加密凭据在 SQLite）、数据、同步游标全部从卷恢复；worker 启动时回收未完成任务并继续。
+Windows 桌面版的 API 使用回环地址、动态端口与本次启动的访问令牌。退出窗口后服务停止。旧数据导入和中断恢复由 `desktop_import.py` 处理。

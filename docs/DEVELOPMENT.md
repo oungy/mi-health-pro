@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-需要 Python 3.11 或以上，以及 Node.js 22。API、同步 worker 和前端各使用一个终端，每个终端从源码根目录开始。
+需要 Python 3.11 或以上，建议使用 Node.js 22。API、同步 worker 和前端各使用一个终端，每个终端从源码根目录开始。API 与 worker 必须指向同一份数据目录，默认使用仓库下的 `data/`。测试时请使用独立目录和模拟数据。
 
 **Windows PowerShell**
 
@@ -18,7 +18,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m mihp.worker
 
 # 终端 3：前端
-cd frontend
+Set-Location frontend
 npm.cmd ci
 npm.cmd run dev
 ```
@@ -86,14 +86,15 @@ npm.cmd run build:win --prefix desktop
 设置页的自动同步间隔适用于日常活动、心率、血氧和压力。活动和心率至少间隔 5 分钟，血氧和压力至少间隔 10 分钟。
 其他指标按表中的周期同步。
 
-- 每种类型**独立游标**，只有整块提交成功后才推进。
+- 每种类型独立记录游标。任务全部分块成功后更新游标，已完成分块可以在重试时跳过。
+- 未指定起始日期时，`incremental` 按游标回看，`backfill` 和 `full` 都查询配置的历史窗口。默认窗口为截至当天的 90 天，含首尾两日。显式起始日期优先。
 - 日常活动优先使用小米日汇总的步数、距离、活动卡路里和活动时长。步数、距离和卡路里缺少日汇总时，使用按分钟去重的明细作为补充。活动时长缺失时，摘要显示「—」。
 - 分块与任务进度写入 `sync_chunks`，worker 重启后从第一个未完成的块继续。
 - 自动同步失败后会按 1、2、4 分钟递增退避，最长 60 分钟，随后续跑原任务的未完成分块。
-- 客户端令牌桶（默认 30 请求/分钟）+ 429/`Retry-After` 全局冷却，避免账号被风控。
-- 同步在独立 worker 中进行，API 查询永远不会等待同步。
+- 客户端令牌桶默认每分钟补充 30 个令牌，遇到限流后，同一客户端内的请求共同等待冷却。
+- 同步由独立 worker 执行，查询读取本地 SQLite。在线服务入队后即可返回任务编号。
 
-首页与各页面都会显示 **最后同步时间**、**数据截至时间**与 **是否过期**，历史数据不会被伪装成实时数据。
+页面的「最后同步」表示最近成功的同步时间，实际测量时间可能更早。网页可见时每 20 秒刷新同步状态，页面隐藏期间暂停轮询，恢复可见后重新检查。定时同步由 worker 控制，独立于页面轮询。
 
 ## MCP 接入
 
@@ -116,13 +117,12 @@ npm.cmd run build:win --prefix desktop
 `health_overview` · `daily_steps` · `heart_rate` · `sleep` · `spo2` · `stress` ·
 `workouts` · `body_measurements` · `trends` · `sync_status` · `trigger_sync` · `data_coverage`
 
-`trigger_sync` 只入队，立即返回，不会阻塞；`sync_status` 用于查询进度。
-每个返回值都带 `meta.data_as_of`、`meta.last_synced_at` 与 `meta.stale`。
+`trigger_sync` 提交任务后立即返回。使用 `sync_status` 查询进度。
+健康查询的 `meta` 提供 `data_as_of`、`last_synced_at` 与 `stale`。状态和入队接口有各自的元数据。
 
 ### 只支持 OAuth 的客户端
 
-有些 MCP 客户端不允许填写自定义 Header，只实现 OAuth 授权流程。服务端按 MCP 规范
-（OAuth 2.1 + PKCE + 动态客户端注册）提供了完整支持：
+无法填写自定义 Header 的 MCP 客户端可以使用 OAuth 授权。服务端支持 PKCE 与动态客户端注册。
 
 | 端点 | 作用 |
 | --- | --- |
@@ -132,17 +132,17 @@ npm.cmd run build:win --prefix desktop
 | `GET/POST /oauth/authorize` | 浏览器同意页，需要管理密码 |
 | `POST /oauth/token` | 授权码 / 刷新令牌换取访问令牌 |
 
-启用方式：
+在 Docker 部署的 `.env` 中启用鉴权，将域名替换为实际地址。管理密码留空时由服务生成。请同时参考[反向代理配置](DEPLOY.md#3-反向代理)。
 
-```bash
+```dotenv
 MIHP_REQUIRE_AUTH=1
-MIHP_ADMIN_PASSWORD=<足够长的随机串>
-MIHP_PUBLIC_URL=https://health.example.com   # 反向代理后必填
+MIHP_ADMIN_PASSWORD=
+MIHP_PUBLIC_URL=https://health.example.com
 ```
 
 客户端访问 `/mcp` 时会收到 `401` 与
-`WWW-Authenticate: Bearer resource_metadata="…"`，据此自动发现授权服务器并拉起授权页；
-批准后拿到 1 小时有效的访问令牌与会自动轮换的刷新令牌，无需在客户端填写任何密钥。
+`WWW-Authenticate: Bearer resource_metadata="…"`，据此自动发现授权服务器并拉起授权页。
+批准后客户端获得 1 小时有效的访问令牌与会自动轮换的刷新令牌。
 
 access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈希，权限仍是 `read` / `sync`。
 
@@ -150,12 +150,13 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/status` | 账号、各类型同步状态、任务队列 |
+| GET | `/api/status?include_counts=` | 账号、各类型同步状态、任务队列。默认含记录数，传 `false` 时跳过历史计数，`types[].rows` 为 `null`。 |
+| GET | `/api/coverage` | 各类记录总数、首末时间 |
 | GET | `/api/overview?date=` | 某日健康概览（活动圆环、心率、睡眠、血氧、压力） |
 | GET | `/api/daily?start=&end=` | 每日活动 |
 | GET | `/api/heart-rate?start=&end=&sample_type=&limit=&sampling=` | 心率样本与完整区间汇总 |
 | GET | `/api/sleep?start=&end=` | 睡眠会话与阶段 |
-| GET | `/api/spo2` · `/api/stress` | 血氧 / 压力 |
+| GET | `/api/spo2?start=&end=&limit=` · `/api/stress?start=&end=&limit=` | 血氧、压力样本及完整区间统计 |
 | GET | `/api/workouts` · `/api/workouts/{id}` | 运动记录 |
 | GET | `/api/body` | 体重与体成分 |
 | GET | `/api/calendar?month=YYYY-MM` | 日历聚合 |
@@ -168,10 +169,13 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 | GET/PUT | `/api/settings` | 同步频率、自动同步开关 |
 | GET/POST/DELETE | `/api/keys` | API Key 管理 |
 
-心率的 `limit` 只限制样本数。默认返回最近的样本，`sampling=range` 会在整个区间内抽样，适合绘图。
+心率、血氧、压力可用 `limit` 限制返回的样本数（1 至 20000），省略时返回整个区间的样本。限制样本数时，默认选取最近的 N 条并按时间正序返回，统计仍覆盖完整区间。血氧页只请求 20 条，压力页只请求 1 条。心率曲线可使用 `sampling=range` 在完整区间抽样。
+
+摘要的 `activity.available` 表示当天有日活动记录，`activity.active_minutes_available` 单独标识活动时间是否可用。两者都应先判断再显示数值。
+
 趋势中的 `distance_km` 以公里返回。步数、距离、活动与运动热量、睡眠与运动时长按周或月累计。
 
-所有响应统一为：
+健康查询成功时采用以下结构。
 
 ```json
 { "status": "ok", "data": { }, "meta": { "data_as_of": "...", "last_synced_at": "...", "stale": false } }
@@ -183,31 +187,33 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 
 Docker Compose 默认把端口绑定到 `127.0.0.1`（`MIHP_BIND_HOST`），可以在本机或通过 SSH 隧道访问。默认关闭网页密码鉴权。
 
-要暴露到公网，先设 `MIHP_REQUIRE_AUTH=1`，浏览器会先出现登录页：
+如需远程访问，请先阅读[部署指南](DEPLOY.md#3-反向代理)。设为 `MIHP_REQUIRE_AUTH=1` 后，浏览器会先出现登录页。
 
-- 密码取自 `MIHP_ADMIN_PASSWORD`；**留空时首次启动自动生成**，写入数据目录的
+- 密码取自 `MIHP_ADMIN_PASSWORD`。**留空时首次启动自动生成**，写入数据目录的
   `admin-password.txt`（权限 0600），容器里用
   `docker compose exec api cat /data/admin-password.txt` 查看。
-- 登录成功后写入 `HttpOnly` + `SameSite=Lax` 的签名会话 Cookie，14 天有效；
-  改密码或删文件后重启，旧会话立即失效。
+- 登录成功后写入 `HttpOnly` + `SameSite=Lax` 的签名会话 Cookie，14 天有效。修改管理密码并重启服务后，旧会话失效。
 - 连续 5 次输错后 10 分钟内拒绝继续尝试。
 - MCP 客户端不走 Cookie，仍然使用 API Key 或 OAuth 访问令牌。
 
 ## 运行回归测试
 
-后端命令使用上面创建的虚拟环境。
+从仓库根目录运行后端测试和静态检查，使用前面创建的虚拟环境。
 
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q backend
+.\.venv\Scripts\python.exe -m ruff check backend
+```
 
 ```bash
-cd backend
-python -m pytest -q
-python -m ruff check mihp tests
+.venv/bin/python -m pytest -q backend
+.venv/bin/python -m ruff check backend
 ```
 
 测试覆盖：签名与 RC4（RFC 6229 向量）、登录与扫码轮询、字段映射容错、UPSERT 幂等、
 游标只进不退、分块断点续传、任务恢复、SQLite 去重、API 鉴权与参数校验。
 
-前端：
+前端测试覆盖同步完成后的刷新、切页时的请求顺序和隐藏页面暂停轮询。Windows 用户可使用 `npm.cmd`。
 
 ```bash
 cd frontend
@@ -215,7 +221,7 @@ npm test
 npm run build     # tsc -b + vite build
 ```
 
-## 浏览器部署验证记录
+## 浏览器部署历史验证记录
 
 2026-12-10 在 Windows 上用 Firefox、真实的小米运动健康中国区账号和小米手环联调。联调使用独立 SQLite，首次回填范围设为最近 7 天。
 
