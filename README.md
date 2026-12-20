@@ -24,7 +24,7 @@ Mi Health Pro 从**小米运动健康中国区**直接同步记录到本地 SQLi
 
 ## 下载安装
 
-**Windows x64 · v0.3.0**　[下载安装程序](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/mi-health-pro-windows-x64.exe)　·　[下载免安装版（Portable）](https://github.com/oungy/mi-health-pro/releases/download/v0.3.0/mi-health-pro-portable.zip)　·　[更新说明与 SHA-256](https://github.com/oungy/mi-health-pro/releases/tag/v0.3.0)
+**Windows x64 · v0.3.1**　[下载安装程序](https://github.com/oungy/mi-health-pro/releases/download/v0.3.1/mi-health-pro-windows-x64.exe)　·　[下载免安装版（Portable）](https://github.com/oungy/mi-health-pro/releases/download/v0.3.1/mi-health-pro-portable.zip)　·　[更新说明与 SHA-256](https://github.com/oungy/mi-health-pro/releases/tag/v0.3.1)
 
 - **安装程序**　按向导完成安装，以后从开始菜单启动。
 - **免安装版**　完整解压下载的压缩包，运行文件夹里的 `Mi Health Pro.exe`。
@@ -137,6 +137,8 @@ bearer_token_env_var = "MIHP_API_KEY"
 **手机提示二维码不受支持。** 「小米运动健康」内的扫一扫用于绑定设备。请换用[小米账号扫码入口](#首次登录)，二维码过期后重新打开登录窗口。
 
 **手机有数据，电脑上没有。** 确认两端账号一致，先在手机完成同步，再在电脑上选择 **立即同步**。任务入队后到 **同步** 页查看结果。个别日期缺失时可用 **回填历史**，先确认天数。单项指标长期为空时，检查设备监测开关和 **数据诊断**。
+
+**手机和手环把同一晚睡眠记了两次。** 升级到 v0.3.1 后，首次启动会自动检查已有记录。高度重叠的两条记录只统计一次，优先采用睡眠阶段和监测指标更完整的一条。同一晚分段睡眠会保留各段明细，中间的空档不计入睡眠时长。[了解去重规则与升级步骤](docs/UPGRADING.md#多设备睡眠统计)
 
 **找不到 MCP 开关，或客户端连不上。** 桌面端需要 v0.3.0 或更高版本。确认应用正在运行，设置页显示「运行中」，客户端地址与设置页一致。端口被占用时可换一个端口并重试。容器或远程主机中的 `127.0.0.1` 指向它们自身。
 
