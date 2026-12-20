@@ -135,7 +135,8 @@ def test_overlap_threshold_and_different_wake_dates(settings, auth, db):
     assert len(query.sleep(DAY, DAY)["data"]["sessions"]) == 3
 
 
-def test_upgrade_resolves_old_rows_and_can_retry_after_interruption(settings, monkeypatch):
+@pytest.mark.parametrize("legacy_prefix", ["sleep|", ""])
+def test_upgrade_resolves_old_rows_and_can_retry_after_interruption(settings, monkeypatch, legacy_prefix):
     db = Database(settings.db_path)
     spec = TABLES["sleep"]
     legacy = replace(spec, columns=tuple(c for c in spec.columns if c[0] != "signal_count"))
@@ -156,7 +157,7 @@ def test_upgrade_resolves_old_rows_and_can_retry_after_interruption(settings, mo
         phone["value"] = json.dumps(phone["value"])
         db.conn.execute(
             "INSERT INTO raw_records VALUES ('u1', 'sleep', ?, ?, '2026-01-02')",
-            (f"sleep|{phone['time']}", json.dumps(phone)),
+            (f"{legacy_prefix}{phone['time']}", json.dumps(phone)),
         )
 
     def interrupt(conn, user_id):
