@@ -58,12 +58,15 @@ class Diagnostics:
             sql += " LIMIT ?"
             params.append(limit)
         rows = self.db.query(sql, params)
+        sleep_keys = {row["source_key"] for row in rows} if data_type == "sleep" else set()
         items: list[dict] = []
         for row in rows:
             item = self._loads(row["payload"])
             if item is None:
                 continue
             key = str(row.get("source_key") or "")
+            if item.get("sid") and f"{key}|{item['sid']}" in sleep_keys:
+                continue
             # Newer rows are "<series>|<natural key>"; older ones had no series.
             item["__source"] = key.split("|", 1)[0] if "|" in key else None
             items.append(item)
@@ -159,14 +162,14 @@ class Diagnostics:
                 (user_id, data_type),
             ) or 0
             stored = self.db.scalar(
-                f"SELECT COUNT(*) FROM {spec.name} WHERE user_id = ?", (user_id,)
+                f"SELECT COUNT(*) FROM {spec.read_table} WHERE user_id = ?", (user_id,)
             ) or 0
             last_raw = self.db.scalar(
                 "SELECT MAX(fetched_at) FROM raw_records WHERE user_id = ? AND data_type = ?",
                 (user_id, data_type),
             )
             newest = self.db.scalar(
-                f"SELECT MAX({spec.time_column}) FROM {spec.name} WHERE user_id = ?",
+                f"SELECT MAX({spec.time_column}) FROM {spec.read_table} WHERE user_id = ?",
                 (user_id,),
             )
 

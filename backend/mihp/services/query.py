@@ -11,6 +11,7 @@ Every method returns the same envelope:
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Literal
 
@@ -230,7 +231,7 @@ class QueryService:
         resting = [row["bpm"] for row in heart if row["sample_type"] == "resting"]
         latest_hr = heart[-1] if heart else None
 
-        sleeps = self._sleep_rows(user_id, day, day, include_naps=False)
+        sleeps = self._nights(self._sleep_rows(user_id, day, day, include_naps=False))
         sleep = sleeps[-1] if sleeps else None
 
         spo2_rows = self.db.query(
@@ -405,17 +406,44 @@ class QueryService:
 
     def _sleep_rows(self, user_id: str, start: str, end: str, include_naps: bool) -> list[dict]:
         sql = (
-            "SELECT * FROM sleep_sessions WHERE user_id = ? AND local_date BETWEEN ? AND ? "
+            "SELECT * FROM effective_sleep_sessions WHERE user_id = ? AND local_date BETWEEN ? AND ? "
         )
         if not include_naps:
             sql += " AND is_nap = 0 "
-        sql += " ORDER BY end_at"
+        sql += " ORDER BY end_at, id"
         rows = self.db.query(sql, (user_id, start, end))
         for row in rows:
             row.pop("user_id", None)
+            row.pop("duplicate_of", None)
+            row.pop("signal_count", None)
             row["stages"] = parse_json_column(row.get("stages")) or []
             row["is_nap"] = bool(row["is_nap"])
         return rows
+
+    def _nights(self, sessions: list[dict]) -> list[dict]:
+        """One summary per wake date. Keep separate sleep periods in the session list."""
+        by_day = defaultdict(list)
+        for row in sessions:
+            if not row["is_nap"]:
+                by_day[row["local_date"]].append(row)
+        nights = []
+        for day, parts in sorted(by_day.items()):
+            primary = max(parts, key=lambda row: row["time_asleep_minutes"])
+            nights.append({
+                "local_date": day,
+                "session_count": len(parts),
+                "start_at": min(row["start_at"] for row in parts),
+                "end_at": max(row["end_at"] for row in parts),
+                "duration_minutes": sum(row["duration_minutes"] for row in parts),
+                "time_asleep_minutes": sum(row["time_asleep_minutes"] for row in parts),
+                "time_awake_minutes": sum(row["time_awake_minutes"] for row in parts),
+                "sleep_score": primary["sleep_score"],
+                "stages": [
+                    {"stage": name, "minutes": minutes}
+                    for name, minutes in self._stage_totals(parts).items()
+                ],
+            })
+        return nights
 
     def _sleep_payload(self, row: dict | None) -> dict | None:
         if row is None:
@@ -431,6 +459,7 @@ class QueryService:
             "awake_minutes": row["time_awake_minutes"],
             "efficiency": round(asleep / total, 3) if total else None,
             "score": row.get("sleep_score"),
+            "session_count": row["session_count"],
             "is_nap": row.get("is_nap", False),
             "stages": stages,
         }
@@ -439,9 +468,9 @@ class QueryService:
         user_id = self._user_id()
         start, end = self._range(start, end, 7)
         if user_id is None:
-            return self._ok({"sessions": [], "summary": {}}, None, [], None)
+            return self._ok({"sessions": [], "nightly": [], "summary": {}}, None, [], None)
         rows = self._sleep_rows(user_id, start, end, include_naps)
-        nights = [row for row in rows if not row["is_nap"]]
+        nights = self._nights(rows)
         durations = [row["time_asleep_minutes"] for row in nights]
         asymmetry: float | None = None
         if len(nights) >= 3:
@@ -476,7 +505,7 @@ class QueryService:
         }
         as_of = rows[-1]["end_at"] if rows else None
         return self._ok(
-            {"sessions": rows, "summary": summary, "start": start, "end": end},
+            {"sessions": rows, "nightly": nights, "summary": summary, "start": start, "end": end},
             user_id,
             ["sleep"],
             as_of,
@@ -662,7 +691,7 @@ class QueryService:
         ):
             empty[row["date"]]["steps"] = row["steps"]
         for row in self.db.query(
-            "SELECT local_date, SUM(time_asleep_minutes) AS m FROM sleep_sessions "
+            "SELECT local_date, SUM(time_asleep_minutes) AS m FROM effective_sleep_sessions "
             "WHERE user_id = ? AND is_nap = 0 AND local_date BETWEEN ? AND ? GROUP BY local_date",
             (user_id, start, end),
         ):
@@ -731,7 +760,7 @@ class QueryService:
                 daily[row["day"]] = value / 1000 if how == "sum_km" else value
         elif table == "sleep":
             rows = self.db.query(
-                "SELECT local_date AS day, SUM(time_asleep_minutes) AS v FROM sleep_sessions "
+                "SELECT local_date AS day, SUM(time_asleep_minutes) AS v FROM effective_sleep_sessions "
                 "WHERE user_id = ? AND is_nap = 0 AND local_date BETWEEN ? AND ? GROUP BY local_date",
                 (user_id, start, end),
             )

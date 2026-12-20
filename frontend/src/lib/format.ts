@@ -97,6 +97,7 @@ export const SLEEP_STAGE_LABELS: Record<string, string> = {
   light: "浅睡",
   rem: "快速眼动",
   awake: "清醒",
+  unknown: "未识别",
 };
 
 export const SLEEP_STAGE_COLORS: Record<string, string> = {
@@ -104,4 +105,5 @@ export const SLEEP_STAGE_COLORS: Record<string, string> = {
   light: "#5AC8FA",
   rem: "#32ADE6",
   awake: "#FF9F0A",
+  unknown: "#8E8E93",
 };

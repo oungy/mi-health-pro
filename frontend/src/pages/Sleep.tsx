@@ -28,16 +28,17 @@ export default function SleepPage() {
 
   const sleep = useApi(() => api.sleep(start, end, false), [start, end, refreshKey]);
   const sessions = sleep.data?.sessions ?? [];
-  const last = sessions[sessions.length - 1];
+  const nights = sleep.data?.nightly ?? sessions.map((session) => ({ ...session, session_count: 1 }));
+  const last = nights[nights.length - 1];
   const summary = sleep.data?.summary;
 
-  const bars = sessions.map((session) => ({
-    label: fmtDay(session.end_at),
-    value: session.time_asleep_minutes,
+  const bars = nights.map((night) => ({
+    label: fmtDay(`${night.local_date}T00:00:00`),
+    value: night.time_asleep_minutes,
   }));
 
-  const bedtimes = sessions
-    .map((session) => new Date(session.start_at))
+  const bedtimes = nights
+    .map((night) => new Date(night.start_at))
     .filter((date) => !Number.isNaN(date.getTime()));
   const avgBedtime = bedtimes.length
     ? (() => {
@@ -70,7 +71,7 @@ export default function SleepPage() {
           <div className="flex items-start justify-between">
             <div>
               <div className="label" style={{ color: "#5E5CE6" }}>
-                最近一晚
+                最近一晚{last?.session_count > 1 ? ` · 共 ${last.session_count} 段` : ""}
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="num text-[40px] font-semibold leading-none tracking-tight">
@@ -120,7 +121,7 @@ export default function SleepPage() {
 
         <Card className="rise rise-2">
           <h3 className="text-[15px] font-semibold">睡眠规律</h3>
-          <p className="faint mt-1 text-[12px]">基于所选区间的夜间会话</p>
+          <p className="faint mt-1 text-[12px]">按起床日期统计，共 {summary?.nights ?? 0} 晚</p>
           <div className="mt-5 space-y-4">
             <Row label="平均睡眠" value={summary?.avg_asleep_minutes ? fmtDuration(summary.avg_asleep_minutes) : "—"} />
             <Row label="平均评分" value={summary?.avg_score ? `${summary.avg_score}` : "—"} />
@@ -173,7 +174,7 @@ export default function SleepPage() {
                 <li key={session.id} className={`p-4 ${index ? "border-t hairline" : ""}`}>
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-[14px] font-semibold">{fmtDay(session.end_at)}</div>
+                      <div className="text-[14px] font-semibold">{fmtDay(`${session.local_date}T00:00:00`)}</div>
                       <div className="faint text-[12px]">
                         {fmtTime(session.start_at)} – {fmtTime(session.end_at)} · 清醒 {session.time_awake_minutes} 分
                       </div>

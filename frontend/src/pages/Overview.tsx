@@ -231,7 +231,8 @@ export default function OverviewPage() {
                   {data.sleep.score ? <Badge tone="info">{data.sleep.score} 分</Badge> : null}
                 </div>
                 <div className="faint mt-1 text-[12px]">
-                  {fmtTime(data.sleep.start_at)} – {fmtTime(data.sleep.end_at)} · 效率{" "}
+                  {fmtTime(data.sleep.start_at)} – {fmtTime(data.sleep.end_at)}
+                  {data.sleep.session_count > 1 ? ` · 共 ${data.sleep.session_count} 段` : ""} · 效率{" "}
                   {pct(data.sleep.efficiency)}
                 </div>
                 <div className="mt-3">

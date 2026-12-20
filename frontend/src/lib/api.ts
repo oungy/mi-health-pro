@@ -115,7 +115,7 @@ export type DayActivity = {
   collected_at?: string | null;
 };
 
-export type SleepStage = { stage: "deep" | "light" | "rem" | "awake"; minutes: number };
+export type SleepStage = { stage: "deep" | "light" | "rem" | "awake" | "unknown"; minutes: number };
 
 export type SleepSession = {
   id: string;
@@ -129,6 +129,8 @@ export type SleepSession = {
   is_nap: boolean;
   stages: SleepStage[];
 };
+
+export type SleepNight = Omit<SleepSession, "id" | "is_nap"> & { session_count: number };
 
 export type SleepSummary = {
   nights: number;
@@ -226,6 +228,7 @@ export type Overview = {
     samples: number;
   };
   sleep: {
+    session_count: number;
     start_at: string;
     end_at: string;
     duration_minutes: number;
@@ -288,7 +291,7 @@ export const api = {
       `/heart-rate${query({ start, end, sample_type: sampleType, limit, sampling })}`
     ),
   sleep: (start?: string, end?: string, includeNaps = true) =>
-    request<{ sessions: SleepSession[]; summary: SleepSummary; start: string; end: string }>(
+    request<{ sessions: SleepSession[]; nightly: SleepNight[]; summary: SleepSummary; start: string; end: string }>(
       `/sleep${query({ start, end, include_naps: includeNaps })}`
     ),
   spo2: (start?: string, end?: string, limit?: number) =>

@@ -107,7 +107,10 @@ def _register_tools(mcp, query: QueryService, settings: Settings, engine: SyncEn
 
     @mcp.tool()
     def sleep(start_date: str, end_date: str, include_naps: bool = True) -> dict:
-        """查询睡眠会话与阶段（deep/light/rem/awake）以及睡眠规律统计。"""
+        """睡眠去重后的 sessions 含可选午睡，nightly 和 summary 按起床日汇总夜间睡眠。
+
+        同一晚分段睡眠只计一晚。unknown 表示设备上报的阶段无法识别。
+        """
         return query.sleep(start_date, end_date, include_naps)
 
     @mcp.tool()

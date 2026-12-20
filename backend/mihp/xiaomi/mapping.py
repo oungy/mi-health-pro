@@ -15,10 +15,8 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from ..sleep import sleep_details
 from ..timeutil import iso_utc, local_date, parse_dt
-
-SLEEP_STATES = {1: "deep", 2: "light", 3: "light", 4: "awake", 5: "rem"}
-
 
 # --- primitives ------------------------------------------------------------
 
@@ -256,28 +254,6 @@ def map_resting_heart_rate(items: Iterable[dict], user_id: str, tz: str) -> list
 # --- sleep -----------------------------------------------------------------
 
 
-def _sleep_stages(items: list) -> list[dict]:
-    totals: dict[str, int] = defaultdict(int)
-    for segment in items:
-        if not isinstance(segment, dict):
-            continue
-        try:
-            start = int(segment.get("start_time") or 0)
-            end = int(segment.get("end_time") or 0)
-        except (TypeError, ValueError):
-            continue
-        minutes = max(0, (end - start) // 60)
-        if minutes <= 0:
-            continue
-        try:
-            state = int(segment.get("state"))
-        except (TypeError, ValueError):
-            state = 2
-        totals[SLEEP_STATES.get(state, "light")] += minutes
-    order = ("deep", "light", "rem", "awake")
-    return [{"stage": name, "minutes": totals[name]} for name in order if totals.get(name)]
-
-
 def map_sleep(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
     rows: dict[str, dict] = {}
     for item in items:
@@ -306,9 +282,11 @@ def map_sleep(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
         asleep = max(0, duration - awake)
         record_id = str(item.get("sid") or user_id)
         anchor = str(item.get("time") or int(end.timestamp()))
-        rows[anchor] = {
+        session_id = f"mi:sleep:{record_id}:{anchor}"
+        stages, signals = sleep_details(payload)
+        rows[session_id] = {
             "user_id": user_id,
-            "id": f"mi:sleep:{record_id}:{anchor}",
+            "id": session_id,
             "sleep_id": record_id,
             "start_at": iso_utc(start),
             "end_at": iso_utc(end),
@@ -318,7 +296,8 @@ def map_sleep(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
             "time_awake_minutes": int(awake),
             "sleep_score": _int(payload.get("score")) or _int(payload.get("sleep_score")),
             "is_nap": 1 if payload.get("is_nap") in (True, 1, "1", "true") else 0,
-            "stages": json.dumps(_sleep_stages(payload.get("items") or []), ensure_ascii=False),
+            "stages": stages,
+            "signal_count": signals,
         }
     return list(rows.values())
 

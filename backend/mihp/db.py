@@ -23,9 +23,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .sleep import sleep_details, sleep_duplicates
 from .timeutil import iso_utc, utcnow
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _COMMON = (
     ("user_id", "TEXT NOT NULL"),
@@ -43,6 +44,10 @@ class TableSpec:
     date_column: str
     time_column: str
     extra_indexes: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def read_table(self) -> str:
+        return "effective_sleep_sessions" if self.name == "sleep_sessions" else self.name
 
     @property
     def insert_columns(self) -> tuple[str, ...]:
@@ -129,6 +134,7 @@ TABLES: dict[str, TableSpec] = {
             ("sleep_score", "INTEGER"),
             ("is_nap", "INTEGER NOT NULL DEFAULT 0"),
             ("stages", "TEXT"),
+            ("signal_count", "INTEGER"),
         ),
         date_column="local_date",
         time_column="start_at",
@@ -398,11 +404,62 @@ class Database:
                 conn.execute(spec.ddl())
                 for index in spec.index_ddls():
                     conn.execute(index)
+            self._init_sleep(conn)
             row = conn.execute("SELECT version FROM schema_meta").fetchone()
             if row is None:
                 conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
             elif int(row["version"]) < SCHEMA_VERSION:
                 conn.execute("UPDATE schema_meta SET version = ?", (SCHEMA_VERSION,))
+
+    def _init_sleep(self, conn: sqlite3.Connection) -> None:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(sleep_sessions)")}
+        if "signal_count" not in columns:
+            conn.execute("ALTER TABLE sleep_sessions ADD COLUMN signal_count INTEGER")
+            # Older builds classified unrecognised stages as light sleep. Only
+            # repair rows for which the matching device's raw data still exists.
+            for raw in conn.execute("SELECT user_id, payload FROM raw_records WHERE data_type='sleep'"):
+                item = parse_json_column(raw["payload"])
+                if not isinstance(item, dict) or not item.get("time"):
+                    continue
+                value = parse_json_column(item.get("value"))
+                if not isinstance(value, dict):
+                    continue
+                sid = item.get("sid") or raw["user_id"]
+                session_id = f"mi:sleep:{sid}:{item['time']}"
+                stages, signals = sleep_details(value)
+                conn.execute(
+                    "UPDATE sleep_sessions SET stages=COALESCE(?, stages), signal_count=? "
+                    "WHERE user_id=? AND id=?",
+                    (stages if stages != "[]" else None, signals, raw["user_id"], session_id),
+                )
+        if "duplicate_of" not in columns:
+            conn.execute("ALTER TABLE sleep_sessions ADD COLUMN duplicate_of TEXT")
+            for row in conn.execute("SELECT DISTINCT user_id FROM sleep_sessions").fetchall():
+                self._resolve_sleep(conn, row["user_id"])
+        conn.execute(
+            "CREATE VIEW IF NOT EXISTS effective_sleep_sessions AS "
+            "SELECT * FROM sleep_sessions WHERE duplicate_of IS NULL"
+        )
+
+    @staticmethod
+    def _resolve_sleep(conn: sqlite3.Connection, user_id: str) -> None:
+        # Include both sides of any previous match. A late device correction
+        # can change the winner or make the two sessions independent again.
+        rows = conn.execute(
+            "SELECT id, start_at, end_at, is_nap, stages, signal_count, sleep_score, "
+            "time_asleep_minutes, duplicate_of FROM sleep_sessions WHERE user_id=? ORDER BY start_at",
+            (user_id,),
+        ).fetchall()
+        duplicates = sleep_duplicates(rows)
+        changes = [
+            (duplicates.get(row["id"]), user_id, row["id"])
+            for row in rows
+            if row["duplicate_of"] != duplicates.get(row["id"])
+        ]
+        conn.executemany(
+            "UPDATE sleep_sessions SET duplicate_of=? WHERE user_id=? AND id=?",
+            changes,
+        )
 
     # --- generic helpers -------------------------------------------------
 
@@ -446,6 +503,9 @@ class Database:
             before = conn.total_changes
             conn.executemany(spec.upsert_sql, payload)
             changed = conn.total_changes - before
+            if data_type == "sleep" and changed:
+                for user_id in {row["user_id"] for row in rows}:
+                    self._resolve_sleep(conn, user_id)
         return {
             "records": len(payload),
             "changed": changed,
@@ -470,6 +530,9 @@ class Database:
         still on disk and a re-parse is possible without another cloud request.
         """
         now = _now()
+        device_specific = data_type == "sleep" or (
+            data_type == "daily_activity" and source in ("steps", "calories")
+        )
         rows = []
         for item in items:
             base = str(
@@ -479,7 +542,7 @@ class Database:
                 or item.get("key")
                 or json.dumps(item, sort_keys=True)[:64]
             )
-            if data_type == "daily_activity" and source in ("steps", "calories") and item.get("sid"):
+            if device_specific and item.get("sid"):
                 base = f"{base}|{item['sid']}"
             source_key = f"{source}|{base}" if source else base
             rows.append(
@@ -849,9 +912,9 @@ class Database:
             # Separate the aggregates so SQLite can seek to the first and last
             # timestamps in the (user_id, time) index instead of comparing every row.
             row = self.query_one(
-                f"SELECT (SELECT COUNT(*) FROM {spec.name} WHERE user_id = ?) AS rows, "
-                f"(SELECT MIN({spec.time_column}) FROM {spec.name} WHERE user_id = ?) AS first, "
-                f"(SELECT MAX({spec.time_column}) FROM {spec.name} WHERE user_id = ?) AS last",
+                f"SELECT (SELECT COUNT(*) FROM {spec.read_table} WHERE user_id = ?) AS rows, "
+                f"(SELECT MIN({spec.time_column}) FROM {spec.read_table} WHERE user_id = ?) AS first, "
+                f"(SELECT MAX({spec.time_column}) FROM {spec.read_table} WHERE user_id = ?) AS last",
                 (user_id, user_id, user_id),
             )
             out.append(
